@@ -755,7 +755,9 @@ test('Deploy tool: reads both sign-in formats, replaces only the Code file, need
   const d = require('../../tools/deploy-backend.js'), want = { client_id: 'i', client_secret: 's', refresh_token: 'r' };
   assert.deepStrictEqual(d.readSignIn(JSON.stringify({ tokens: { default: want } })), want);
   assert.deepStrictEqual(d.readSignIn(JSON.stringify({ token: { refresh_token: 'r' }, oauth2ClientSettings: { clientId: 'i', clientSecret: 's' } })), want);
-  assert.throws(() => d.readSignIn('{"tokens"'), /not complete JSON/);
+  const wrapped = '\n\n$ cat ~/.clasprc.json\n' + JSON.stringify({ tokens: { default: Object.assign({}, want, { refresh_token: '1//abc-DEF_9' }) } }, null, 2).replace('abc-', 'ab\nc-') + '\nme@cloudshell:~$';
+  assert.strictEqual(d.readSignIn(wrapped).refresh_token, '1//abc-DEF_9', 'copied from a narrow terminal');
+  assert.throws(() => d.readSignIn('{"tokens"'), /no client_id, client_secret, refresh_token/);
   const files = [{ name: 'appsscript', type: 'JSON', source: '{"webapp":{"access":"ANYONE_ANONYMOUS","executeAs":"USER_DEPLOYING"}}' }, { name: 'Code', type: 'SERVER_JS', source: 'old' }, { name: 'Index', type: 'HTML', source: 'x' }];
   assert.deepStrictEqual(d.withNewCode(files, 'new').map(f => f.source), [files[0].source, 'new', 'x']);
   assert.throws(() => d.withNewCode([files[0]], 'new'), /one script file named Code/);

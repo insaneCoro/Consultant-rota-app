@@ -36,6 +36,7 @@ function backendAtLeast_(major, minor) {
 }
 function backendHas313_() { return backendAtLeast_(3, 13); }
 function backendHas314_() { return backendAtLeast_(3, 14); }
+function backendHas315_() { return backendAtLeast_(3, 15); }
 function upgradeNotice_(version) {
   return '<div class="viewNotice dangerText">This needs the ' + (version || '3.13') + ' backend. Paste the new Code.gs into Apps Script and deploy a new version, then reload.</div>';
 }
@@ -115,11 +116,7 @@ function showError(message) {
   });
   document.body.appendChild(box);
 }
-async function openDrafts() {
-  await showTab('admin');
-  const panel = qsa('#tab-admin details.adminPanel').find(d => /Versions/.test(d.querySelector('summary').textContent));
-  if (panel) { panel.open = true; panel.scrollIntoView({ block: 'start' }); }
-}
+async function openDrafts() { await openAdminPage('versions'); }
 
 // ---------- pending draft banner ----------
 function renderDraftBanner() {
@@ -150,10 +147,11 @@ async function compareDraft(versionId) {
 function renderInsights() {
   const el = qs('#tab-insights'); if (!el) return;
   if (!adminUnlocked || !isMainAdmin()) { el.innerHTML = '<div class="card"><h2>Fairness</h2><p class="sub">Sign in as the main admin to see this.</p></div>'; return; }
-  const chips = [['fairness', 'Fairness'], ['map', 'Leave map'], ['holidays', 'Holidays'], ['swaps', 'Swaps']]
-    .map(([k, label]) => `<button class="btn ${insightsSection === k ? '' : 'secondary'}" onclick="openInsights('${k}')">${label}</button>`).join('');
-  const body = insightsFailed === insightsSection ? retryHtml_(`openInsights('${insightsSection}')`) : insightsSection === 'fairness' ? fairnessHtml_() : insightsSection === 'map' ? leaveMapHtml_() : insightsSection === 'holidays' ? holidaysHtml_() : swapsAdminHtml_();
-  el.innerHTML = `<div class="card"><div class="btns">${chips}</div></div>${body}`;
+  const failed = insightsFailed === insightsSection;
+  if (insightsSection === 'swaps') { el.innerHTML = requestsSwitchHtml_('swaps') + (failed ? retryHtml_("openInsights('swaps')") : swapsAdminHtml_()); return; }
+  const tabs = [['fairness', 'Fairness'], ['map', 'Leave map'], ['holidays', 'Holidays']]
+    .map(([k, label]) => `<button aria-pressed="${insightsSection === k}" onclick="openAdminPage('${k}')">${label}</button>`).join('');
+  el.innerHTML = `${backToAdminHtml_()}<div class="seg wide three">${tabs}</div>${failed ? retryHtml_(`openInsights('${insightsSection}')`) : insightsSection === 'fairness' ? fairnessHtml_() : insightsSection === 'map' ? leaveMapHtml_() : holidaysHtml_()}`;
 }
 function retryHtml_(action) {
   return `<div class="card"><p class="muted">This could not be loaded.</p><div class="btns"><button class="btn" onclick="${action}">Try again</button></div></div>`;
@@ -168,7 +166,7 @@ async function openInsights(section) {
     if (section === 'holidays' && holidayState.list === null && backendHas313_()) {
       holidayState.list = await adminCall('getHolidays');
     }
-    if (section === 'swaps' && backendHas313_()) swapState.list = await adminCall('getSwapRequests');
+    if (section === 'swaps' && backendHas313_()) { swapState.list = await adminCall('getSwapRequests'); paintBadge_(); }
   } catch (e) { insightsFailed = section; /* the request already showed its own error */ }
   if (currentTab === 'insights' && insightsSection === section) renderInsights();
 }
@@ -211,14 +209,14 @@ function fairnessHtml_() {
   if (!teams.some(t => t.TeamID === fairnessView.team)) fairnessView.team = teams[0].TeamID;
   const s = fairnessStats_(duties, fairnessView.team, { range: fairnessView.range, from: fairnessView.from, today: todaySaudiISO_() });
   const head = ['Consultant'].concat(s.roles.map(dutyLabel_), ['OPD', 'Off', 'Leave', 'Inpatient %', 'Back-to-back', 'Longest run']);
-  const rows = s.people.map(p => `<tr><td data-label="Consultant"><b>${esc(p.name)}</b></td>${s.roles.map(r => `<td data-label="${esc(dutyLabel_(r))}">${p.counts[r] || 0}</td>`).join('')}<td data-label="OPD">${p.opd}</td><td data-label="Off">${p.off}</td><td data-label="Leave">${p.leave}</td><td data-label="Inpatient share">${p.available ? p.share + '%' : '-'}</td><td data-label="Back-to-back">${p.backToBack}</td><td data-label="Longest run">${p.longest}</td></tr>`).join('');
+  const rows = s.people.map(p => `<tr><td data-label="Consultant"><b>${esc(p.name)}</b></td>${s.roles.map(r => `<td data-label="${esc(dutyLabel_(r))}">${p.counts[r] || 0}</td>`).join('')}<td data-label="OPD">${p.opd}</td><td data-label="Off">${p.off}</td><td data-label="Leave">${p.leave}</td><td data-label="Inpatient %">${p.available ? p.share + '%' : '-'}</td><td data-label="Back-to-back">${p.backToBack}</td><td data-label="Longest run">${p.longest}</td></tr>`).join('');
   const warnings = s.people.filter(p => p.longest >= 3).map(p => `<div class="viewNotice dangerText">${esc(p.name)} has ${p.longest} inpatient weeks in a row from ${esc(weekLabel_(fullRotaCache.meta, p.longestFrom))}.</div>`).join('');
   const opt = (v, label, cur) => `<option value="${esc(v)}"${selAttr(v, cur)}>${esc(label)}</option>`;
   return `<div class="card"><h2>Fairness</h2>
-    <div class="row"><div><label>Team</label><select onchange="setFairness('team',this.value)">${teams.map(t => opt(t.TeamID, t.TeamName, fairnessView.team)).join('')}</select></div>
+    <div class="dateRow"><div><label>Team</label><select onchange="setFairness('team',this.value)">${teams.map(t => opt(t.TeamID, t.TeamName, fairnessView.team)).join('')}</select></div>
     <div><label>Weeks</label><select onchange="setFairness('range',this.value)">${opt('all', 'Whole period', fairnessView.range)}${opt('done', 'Done so far', fairnessView.range)}${opt('planned', 'Planned ahead', fairnessView.range)}</select></div></div>
-    <label>Count from <span class="muted">(optional, for example the date the team changed)</span></label><input type="date" value="${esc(fairnessView.from)}" onchange="setFairness('from',this.value)">
-    ${rows ? `<div class="compactWrap"><table class="compactTable"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows}</table></div>` : '<p class="muted">No weeks match this filter.</p>'}
+    <label>Count from (optional)</label><input type="date" value="${esc(fairnessView.from)}" onchange="setFairness('from',this.value)">
+    ${rows ? `<div class="compactWrap"><table class="compactTable fairTable"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows}</table></div>` : '<p class="muted">No weeks match this filter.</p>'}
     ${warnings}
     <p class="small muted">Inpatient % is inpatient weeks divided by the weeks the person was available, so leave does not count against anyone. These counts are for review only and do not change how the rota is built.</p></div>`;
 }
@@ -252,16 +250,28 @@ function leaveMapHtml_() {
   const meta = state.latestVersion;
   if (!meta) return '<div class="card"><p class="muted">No official rota yet.</p></div>';
   if (!leaveApprovalDataLoaded) return '<div class="card"><p class="muted">Loading leave requests…</p></div>';
-  const today = todaySaudiISO_();
+  const today = todaySaudiISO_(), key = '<div class="mapKey"><span><i class="mapCell green"></i>two or more spare</span><span><i class="mapCell amber"></i>one spare</span><span><i class="mapCell red"></i>inpatient only</span><span><i class="mapCell critical"></i>not enough</span><span><i class="mapCell pending"></i>request waiting</span></div>';
   return activeTeams().map(t => {
     const weeks = leaveMap_(t, state.consultants || [], state.adminLeaveRequests || [], meta).filter(w => addDaysISO_(w.start, 6) >= today);
     if (!weeks.length) return '';
     const tight = weeks.filter(w => w.level === 'red' || w.level === 'critical');
-    return `<div class="card"><h2>${esc(t.TeamName)} · weeks ahead</h2>
+    return `<div class="card"><h2>${esc(t.TeamName)}</h2><p class="sub">How many consultants are available each week. Tap a week to see who is away.</p>${key}
       <div class="leaveMap">${weeks.map(w => `<button class="mapCell ${w.level}${w.pending.length ? ' pending' : ''}" title="${esc(weekLabel_(meta, w.weekNo))}" onclick="showMapWeek('${esc(t.TeamID)}',${w.weekNo})"><b>${w.available}</b><span>${esc(shortDate_(w.start))}</span></button>`).join('')}</div>
-      <p class="small muted">The number is how many consultants are available. Green: two or more spare. Amber: one spare. Red: only enough for inpatient. Dark red: inpatient cannot be fully covered. A dashed border means a request is still pending.</p>
-      ${tight.length ? `<div class="viewNotice">Tight weeks: ${tight.slice(0, 12).map(w => 'W' + calendarWeekNo_(w.start, 1) + ' (' + esc(shortDate_(w.start)) + ')').join(', ')}${tight.length > 12 ? '…' : ''}</div>` : '<div class="viewNotice">No week is down to inpatient cover only.</div>'}</div>`;
+      ${tight.length ? `<div class="viewNotice"><b>Tight weeks:</b> ${tight.slice(0, 12).map(w => esc(shortDate_(w.start))).join(', ')}${tight.length > 12 ? ' and ' + (tight.length - 12) + ' more' : ''}</div>` : '<div class="viewNotice">No week is down to inpatient cover only.</div>'}</div>`;
   }).join('') || '<div class="card"><p class="muted">No upcoming weeks.</p></div>';
+}
+// On a waiting request: how many would be left if it is approved, in the tightest of its weeks.
+function leaveRoom_(leave, team, consultants, leaves, meta) {
+  const from = String(leave.StartDate).slice(0, 10), to = String(leave.EndDate).slice(0, 10);
+  const weeks = leaveMap_(team, consultants, leaves.concat(Object.assign({}, leave, { Status: 'Approved' })), meta).filter(w => w.start <= to && addDaysISO_(w.start, 6) >= from);
+  return weeks.sort((a, b) => (a.available - a.needed) - (b.available - b.needed) || a.weekNo - b.weekNo)[0] || null;
+}
+function leaveRoomHtml_(leave) {
+  const team = (state.allTeams || state.teams || []).find(t => t.TeamID === leave.TeamID), meta = state.latestVersion;
+  const w = team && meta ? leaveRoom_(leave, team, state.consultants || [], state.adminLeaveRequests || [], meta) : null;
+  if (!w) return meta ? '<div class="small muted">After the end of this rota, so no duties change yet.</div>' : '';
+  const me = consultantName(leave.ConsultantID), away = w.away.filter(n => n !== me), others = w.pending.filter(n => n !== me);
+  return `<div class="small"><span class="pill ${w.level === 'green' ? 'ok' : w.level === 'amber' ? 'warn' : 'bad'}">${w.available} left</span> if you approve, in the week of ${esc(shortDate_(w.start))}. Inpatient needs ${w.needed}.${away.length ? ' Also away: ' + esc(away.join(', ')) + '.' : ''}${others.length ? ' Also asked: ' + esc(others.join(', ')) + '.' : ''}</div>`;
 }
 function showMapWeek(teamId, weekNo) {
   const t = activeTeams().find(x => x.TeamID === teamId);
@@ -298,11 +308,12 @@ function holidaysHtml_() {
   if (holidayState.list === null || !currentFullRota_()) return '<div class="card"><p class="muted">Loading holidays…</p></div>';
   const cov = holidayCoverage_(holidayState.list, dutyList_(fullRotaCache));
   return `<div class="card"><h2>Holiday cover</h2>
-    ${cov.totals.length ? `<div class="scroll adminTable"><table><tr><th>Consultant</th><th>Holiday weeks on inpatient</th><th>Holiday weeks working</th></tr>${cov.totals.map(t => `<tr><td data-label="Consultant"><b>${esc(t.name)}</b></td><td data-label="Holiday weeks on inpatient">${t.inpatient}</td><td data-label="Holiday weeks working">${t.working}</td></tr>`).join('')}</table></div>` : ''}
-    ${cov.rows.map((h, i) => `<div class="teamblock"><b>${esc(h.name)}</b> <span class="small muted">${esc(h.date)}</span><div class="small">${h.working.length ? h.working.map(d => esc(d.name) + ' (' + esc(dutyLabel_(d.place)) + ')').join(', ') : 'No rota week for this date.'}</div><button class="btn secondary" onclick="removeHoliday(${i})">Remove</button></div>`).join('') || '<p class="muted">No holidays saved yet.</p>'}
-    <h3>Add a holiday</h3>
-    <div class="row"><div><label>Name</label><input id="holidayName" maxlength="60" placeholder="Eid al-Fitr"></div><div><label>Date</label><input type="date" id="holidayDate"></div></div>
-    <div class="btns"><button class="btn" onclick="addHoliday()">Add holiday</button><button class="btn secondary" onclick="addNationalHolidays()">Add National and Founding Day</button></div>
+    <p class="sub">Who works in the holiday weeks, so the same people are not always on duty.</p>
+    ${cov.totals.length ? `<div class="compactWrap"><table class="compactTable"><tr><th>Consultant</th><th>On inpatient</th><th>Working</th></tr>${cov.totals.map(t => `<tr><td data-label="Consultant"><b>${esc(t.name)}</b></td><td data-label="Holiday weeks on inpatient">${t.inpatient}</td><td data-label="Holiday weeks working">${t.working}</td></tr>`).join('')}</table></div>` : ''}
+    ${cov.rows.map((h, i) => `<div class="reqRow"><div class="reqTop"><b>${esc(h.name)}</b><button class="linkBtn" onclick="removeHoliday(${i})" aria-label="Remove ${esc(h.name)}, ${esc(niceDate_(h.date))}">Remove</button></div><div class="small muted">${esc(niceDate_(h.date))}</div><div class="small">${h.working.length ? h.working.map(d => esc(d.name) + ' (' + esc(dutyLabel_(d.place)) + ')').join(', ') : 'No rota week for this date.'}</div></div>`).join('') || '<p class="muted">No holidays saved yet.</p>'}
+    <h3 class="groupHead">Add a holiday</h3>
+    <div class="dateRow"><div><label>Name</label><input id="holidayName" maxlength="60" placeholder="Eid al-Fitr"></div><div><label>Date</label><input type="date" id="holidayDate"></div></div>
+    <div class="btns"><button class="btn" onclick="addHoliday()">Add holiday</button><button class="btn secondary" onclick="addNationalHolidays()">Add the national days</button></div>
     <p class="small muted">Eid dates move each year, so add them yourself. A multi-week holiday needs one entry per week.</p></div>`;
 }
 async function persistHolidays_(list) {
@@ -320,7 +331,7 @@ function addNationalHolidays() {
 }
 async function removeHoliday(index) {
   const h = holidayState.list[index];
-  if (!(await confirmModal(`Remove ${h.name} (${h.date}) from the holiday list?`, 'Remove'))) return;
+  if (!(await confirmModal(`Remove ${h.name} (${niceDate_(h.date)}) from the holiday list?`, 'Remove'))) return;
   return persistHolidays_(holidayState.list.filter((_, i) => i !== index));
 }
 
@@ -329,19 +340,20 @@ function swapsAdminHtml_() {
   if (!backendHas313_()) return `<div class="card"><h2>Swaps</h2>${upgradeNotice_()}</div>`;
   if (!state.latestVersion) return '<div class="card"><p class="muted">No official rota yet.</p></div>';
   if (swapState.list === null) return '<div class="card"><p class="muted">Loading swap requests…</p></div>';
+  const meta = state.latestVersion, week = n => esc(weekLabel_(meta, n));
   const card = s => {
     const p = swapState.preview[s.SwapID];
-    const weeks = 'Week ' + weekNum_(s.WeekA) + (s.WeekB ? ' and Week ' + weekNum_(s.WeekB) : '');
-    return `<div class="teamblock"><b>${esc(s.ConsultantAName)} ⇄ ${esc(s.ConsultantBName)}</b> ${statusPill(s.Status)}<div class="small muted">${esc(weeks)} · sent ${esc(s.SubmittedAt)}</div>${s.Note ? `<div class="small">${esc(s.Note)}</div>` : ''}${s.Status === 'Overwritten' ? '<div class="small dangerText">A later rota change removed this swap. Request it again if it is still needed.</div>' : ''}
+    return `<div class="reqRow"><div class="reqTop"><b>${esc(s.ConsultantAName)} ⇄ ${esc(s.ConsultantBName)}</b>${s.Status === 'Pending' ? '' : statusPill(s.Status === 'Drafted' ? 'In a draft' : s.Status === 'Published' ? 'Live' : s.Status)}</div><div>${week(s.WeekA)}${s.WeekB ? '<br>' + week(s.WeekB) : ''}</div>${s.Note ? `<div class="small">Note: ${esc(s.Note)}</div>` : ''}${s.Status === 'Overwritten' ? '<div class="small dangerText">A later rota change removed this swap. Request it again if it is still needed.</div>' : ''}
       ${p ? `<div class="previewBox">${p.steps.map(x => `<div class="small"><b>Week ${calendarWeekNo_(x.weekStart, 1)}</b> · ${esc(x.a)}: ${esc(dutyLabel_(x.aFrom))} → ${esc(dutyLabel_(x.aTo))} · ${esc(x.b)}: ${esc(dutyLabel_(x.bFrom))} → ${esc(dutyLabel_(x.bTo))}</div>`).join('')}${p.counts.map(c => `<div class="small">${esc(c.name)}: inpatient weeks ${c.inpatientBefore} → ${c.inpatientAfter}, back-to-back ${c.backToBackBefore} → ${c.backToBackAfter}</div>`).join('')}</div>` : ''}
-      ${s.Status === 'Pending' ? `<div class="btns"><button class="btn secondary" onclick="previewSwapReq('${esc(s.SwapID)}')">Preview effect</button><button class="btn ok" onclick="draftSwapReq('${esc(s.SwapID)}')">Approve as draft</button><button class="btn warn" onclick="rejectSwapReq('${esc(s.SwapID)}')">Reject</button></div>` : ''}</div>`;
+      ${s.Status === 'Pending' ? `<div class="btns three"><button class="btn ok" onclick="draftSwapReq('${esc(s.SwapID)}')">Approve</button><button class="btn secondary" onclick="rejectSwapReq('${esc(s.SwapID)}')">Reject</button><button class="btn secondary" onclick="previewSwapReq('${esc(s.SwapID)}')">Show effect</button></div>` : ''}</div>`;
   };
-  return `<div class="card"><h2>Swap requests</h2><p class="sub">Approving creates a draft that changes only the listed week(s). It goes live when you publish it.</p>${swapState.list.map(card).join('') || '<p class="muted">No swap requests.</p>'}</div>
-    <div class="card"><h2>New swap</h2>${swapFormHtml_('Create swap request')}</div>`;
+  const waiting = swapState.list.filter(s => s.Status === 'Pending'), done = swapState.list.filter(s => s.Status !== 'Pending');
+  return `<div class="card"><div class="cardTop"><h2>Waiting for you</h2><button class="iconBtn" onclick="openSwaps()" aria-label="Refresh swap requests" title="Refresh">${REFRESH_ICON}</button></div>${waiting.length ? '<p class="small muted">Approve makes a draft with only this swap. It goes live when you publish it.</p>' : ''}${waiting.map(card).join('') || '<p class="muted">No swap requests are waiting.</p>'}${done.length ? `<details class="fold"><summary>Decided (${done.length})</summary>${done.map(card).join('')}</details>` : ''}</div>
+    <details class="card foldCard" ${swapForm.open ? 'open' : ''} ontoggle="swapForm.open=this.open"><summary>Enter a swap yourself</summary>${swapFormHtml_('Create swap request', true)}</details>`;
 }
 async function previewSwapReq(id) { swapState.preview[id] = await adminCall('previewSwap', id); renderInsights(); }
 async function draftSwapReq(id) {
-  if (!(await confirmModal('Create a draft for this swap? Nothing is live until you publish the draft.', 'Create draft'))) return;
+  if (!(await confirmModal('Approve this swap? It makes a draft, and goes live when you publish it.', 'Approve'))) return;
   const r = await adminCall('createSwapDraft', id);
   toast(r.message);
   swapState.preview = {};
@@ -356,31 +368,63 @@ async function rejectSwapReq(id) {
 }
 
 // ---------- Swap form (used by consultants and admin) ----------
-function swapWeekOptions_(selected) {
+// Weeks that have not started. With a person, their own duty is shown beside each week.
+function swapWeekOptions_(selected, id) {
   if (!currentFullRota_()) return '';
-  const today = todaySaudiISO_();
+  const today = todaySaudiISO_(), mine = id ? dutyMap_(dutyList_(fullRotaCache), id) : {};
   return (fullRotaCache.weeks || []).filter(w => rotaWeekStart_(fullRotaCache.meta, w.weekNo) > today)
-    .map(w => `<option value="${esc(w.weekNo)}"${selAttr(w.weekNo, selected)}>${esc(weekLabel_(fullRotaCache.meta, w.weekNo))}</option>`).join('');
+    .map(w => `<option value="${esc(w.weekNo)}"${selAttr(w.weekNo, selected)}>${esc(weekLabel_(fullRotaCache.meta, w.weekNo) + (mine[w.weekNo] ? ' · ' + dutyLabel_(mine[w.weekNo]) : ''))}</option>`).join('');
 }
-function swapFormHtml_(buttonLabel) {
-  if (!currentFullRota_()) return '<div class="btns"><button class="btn secondary" onclick="loadSwapForm()">Choose weeks and consultants</button></div>';
-  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
-  const names = sel => '<option value="">—</option>' + people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, sel)}>${esc(c.Name)}</option>`).join('');
-  return `<div class="row"><div><label>First consultant</label><select onchange="swapForm.a=this.value">${names(swapForm.a)}</select></div><div><label>Second consultant</label><select onchange="swapForm.b=this.value">${names(swapForm.b)}</select></div></div>
-    <div class="row"><div><label>Week to swap</label><select onchange="swapForm.weekA=this.value"><option value="">—</option>${swapWeekOptions_(swapForm.weekA)}</select></div><div><label>Second week (optional)</label><select onchange="swapForm.weekB=this.value"><option value="">None</option>${swapWeekOptions_(swapForm.weekB)}</select></div></div>
-    <label>Note (optional)</label><input maxlength="300" value="${esc(swapForm.note)}" oninput="swapForm.note=this.value">
-    <p class="small muted">The two consultants exchange their duties in each week chosen. To trade weeks, choose both.</p>
-    <div class="btns"><button class="btn" onclick="submitSwap()">${esc(buttonLabel)}</button></div>`;
+// both: the administrator chooses both people. A consultant is always the first one.
+function swapFormHtml_(buttonLabel, both) {
+  if (!currentFullRota_()) return '<p class="muted">Loading the weeks…</p>';
+  if (!both) swapForm.a = leaveDraft.consultantId;
+  if (!both && !swapForm.a) return '<p class="muted">Choose your name first.</p>';
+  if (swapForm.b === swapForm.a) swapForm.b = '';
+  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive'), first = people.find(c => c.ConsultantID === swapForm.a);
+  // Only people from the same team can swap, so only they are offered.
+  const names = (list, sel) => '<option value="">—</option>' + list.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, sel)}>${esc(c.Name)}</option>`).join('');
+  const partners = people.filter(c => c.ConsultantID !== swapForm.a && (!first || c.TeamID === first.TeamID));
+  return `<div class="swapForm" data-both="${both ? 1 : ''}" data-label="${esc(buttonLabel)}">${both ? `<div class="dateRow"><div><label>First consultant</label><select onchange="setSwap_('a',this)">${names(people, swapForm.a)}</select></div><div><label>Second consultant</label><select onchange="setSwap_('b',this)">${names(partners, swapForm.b)}</select></div></div>` : `<label>Swap with</label><select onchange="setSwap_('b',this)">${names(partners, swapForm.b)}</select>`}
+    <label>Week to swap</label><select onchange="setSwap_('weekA',this)"><option value="">—</option>${swapWeekOptions_(swapForm.weekA, swapForm.a)}</select>
+    <label>Second week, to trade weeks (optional)</label><select onchange="setSwap_('weekB',this)"><option value="">None</option>${swapWeekOptions_(swapForm.weekB, swapForm.a)}</select>
+    ${swapEffectHtml_()}
+    <label>Note to the administrator (optional)</label><input maxlength="300" value="${esc(swapForm.note)}" oninput="swapForm.note=this.value">
+    <div class="btns"><button class="btn" onclick="submitSwap()">${esc(buttonLabel)}</button></div></div>`;
 }
-async function loadSwapForm() { await loadFullRota_(); renderActiveTab(); }
+function setSwap_(key, field) {
+  swapForm[key] = field.value;
+  const box = field.closest('.swapForm'), index = [...box.querySelectorAll('select')].indexOf(field), host = box.parentElement;
+  box.outerHTML = swapFormHtml_(box.dataset.label, !!box.dataset.both);
+  const again = host.querySelectorAll('.swapForm select')[index]; if (again) again.focus({ preventScroll: true });
+}
+// Who would do what, in words, before the request is sent.
+function swapEffect_(duties, form) {
+  const a = dutyMap_(duties, form.a), b = dutyMap_(duties, form.b);
+  return Array.from(new Set([form.weekA, form.weekB].map(Number).filter(Boolean))).map(w => ({ weekNo: w, a: a[w] || '', b: b[w] || '' }));
+}
+function swapEffectHtml_() {
+  if (!swapForm.a || !swapForm.b || !swapForm.weekA) return '';
+  const name = id => consultantName(id), duty = p => p ? dutyLabel_(p) : 'no duty';
+  return `<div class="viewNotice"><b>After the swap</b>${swapEffect_(dutyList_(fullRotaCache), swapForm).map(x => `<div>${esc(weekLabel_(fullRotaCache.meta, x.weekNo))}<br>${x.a === x.b ? 'Both have ' + esc(duty(x.a)) + ', so nothing changes.' : `${esc(name(swapForm.a))}: ${esc(duty(x.a))} → <b>${esc(duty(x.b))}</b><br>${esc(name(swapForm.b))}: ${esc(duty(x.b))} → <b>${esc(duty(x.a))}</b>`}</div>`).join('')}</div>`;
+}
 async function submitSwap() {
-  if (!swapForm.a || !swapForm.b || !swapForm.weekA) { toast('Choose both consultants and a week.'); return; }
+  if (!swapForm.a || !swapForm.b || !swapForm.weekA) { toast('Choose who to swap with and a week.'); return; }
   const r = await call('submitSwapRequest', { ConsultantAID: swapForm.a, ConsultantBID: swapForm.b, WeekA: swapForm.weekA, WeekB: swapForm.weekB, Note: swapForm.note });
   toast(r.message);
   swapForm = { a: '', b: '', weekA: '', weekB: '', note: '' };
-  mySwaps = { id: '', list: null, failed: false };
+  mySwaps = { id: '', list: null, failed: false }; todoState = { info: null, source: null };
   if (currentTab === 'insights') await openInsights('swaps'); else renderActiveTab();
 }
+let requestKind = 'leave';          // which form is open on the Leave and swaps page
+async function chooseRequestKind(kind) {
+  requestKind = kind; renderActiveTab();
+  if (kind !== 'swap' || currentFullRota_()) return;
+  try { await loadFullRota_(true); } catch (e) { const el = qs('#swapPanel'); if (el) el.innerHTML = '<p class="muted">The weeks could not be loaded.</p><div class="btns"><button class="btn secondary" onclick="chooseRequestKind(\'swap\')">Try again</button></div>'; return; }
+  if (currentTab === 'leave' && requestKind === 'swap') renderActiveTab();
+}
+// Your name is chosen once, here or under My weeks, and used in both places.
+function rememberMyName_(id) { myScheduleId = id; safeLocalSet('rotaMyConsultant', id); }
 
 // ---------- My schedule, calendar file, sharing ----------
 function mySchedule_(duties, consultantId, today) {
@@ -476,7 +520,7 @@ function shareMySchedule() {
   return shareText_(['My CTU rota · ' + myName_()].concat(entries.map(e => shortDate_(e.weekStart) + ': ' + dutyLabel_(e.place))).join('\n'));
 }
 async function chooseMySchedule(id) {
-  myScheduleId = id; safeLocalSet('rotaMyConsultant', id);
+  rememberMyName_(id); leaveDraft.consultantId = id;
   await openMySchedule();
 }
 async function openMySchedule() {
@@ -546,21 +590,26 @@ function myChangesHtml_() {
 
 // ---------- Swap status for consultants ----------
 let mySwaps = { id: '', list: null, failed: false };
-const SWAP_STATUS_ = { Pending: ['Waiting for the administrator', 'warn'], Drafted: ['Approved, not live yet', 'blue'], Published: ['Approved and live', 'ok'],
-  Rejected: ['Rejected', 'bad'], Overwritten: ['Changed by a later amendment', 'warn'] };
+const SWAP_STATUS_ = { Pending: ['Waiting', 'warn'], Drafted: ['Approved, not live yet', 'blue'], Published: ['Approved', 'ok'],
+  Rejected: ['Not approved', 'bad'], Overwritten: ['Undone by a later change', 'warn'] };
 function mySwapsHtml_() {
-  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
+  const id = leaveDraft.consultantId; if (!id || !state.latestVersion || !backendHas314_()) return '';
   const row = s => { const st = SWAP_STATUS_[s.status] || [s.status, 'blue'];
-    return `<div class="teamblock"><span class="pill ${st[1]}">${esc(st[0])}</span> with <b>${esc(s.with)}</b>${s.weeks.map(w => `<div class="small">${esc(weekLabel_(state.latestVersion, w.weekNo))}: ${esc(dutyLabel_(w.from))} → ${esc(dutyLabel_(w.to))}</div>`).join('')}<div class="small muted">Sent ${esc(s.sentAt)}</div></div>`; };
-  const body = !myScheduleId ? '' : mySwaps.failed ? '<p class="muted">This could not be loaded.</p><div class="btns"><button class="btn" onclick="loadMySwaps_(true)">Try again</button></div>'
-    : mySwaps.id !== myScheduleId || !mySwaps.list ? '<p class="muted">Loading…</p>' : mySwaps.list.map(row).join('') || '<p class="muted">No swap requests.</p>';
-  return `<div class="card" id="mySwapsCard"><h2>My swap requests</h2><label>Your name</label><select onchange="chooseMySwaps(this.value)"><option value="">—</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>${body}</div>`;
+    return `<div class="reqRow"><div class="reqTop"><b>Swap with ${esc(s.with)}</b><span class="pill ${st[1]}">${esc(st[0])}</span></div>${s.weeks.map(w => `<div class="small">${esc(weekLabel_(state.latestVersion, w.weekNo))}: ${esc(dutyLabel_(w.from))} → ${esc(dutyLabel_(w.to))}</div>`).join('')}${s.status === 'Pending' && s.id && backendHas315_() ? `<div class="btns"><button class="btn secondary" onclick="withdrawMySwap('${esc(s.id)}')">Withdraw</button></div>` : ''}</div>`; };
+  if (mySwaps.failed) return '<p class="muted">Your swaps could not be loaded.</p>';
+  if (mySwaps.id !== id || !mySwaps.list) return '<p class="muted">Loading your swaps…</p>';
+  const list = mySwaps.list.filter(s => s.status !== 'Withdrawn'), today = todaySaudiISO_();
+  const over = s => s.status !== 'Pending' && s.weeks.every(w => addDaysISO_(rotaWeekStart_(state.latestVersion, w.weekNo), 6) < today), old = list.filter(over);
+  return (list.filter(s => !over(s)).map(row).join('') || '<div class="reqRow muted">No swap requests.</div>') + (old.length ? `<details class="fold"><summary>Earlier swaps (${old.length})</summary>${old.map(row).join('')}</details>` : '');
 }
-function chooseMySwaps(id) { myScheduleId = id; safeLocalSet('rotaMyConsultant', id); paintMySwaps_(); return loadMySwaps_(true); }
-function paintMySwaps_() { const el = qs('#mySwapsCard'); if (el) el.outerHTML = mySwapsHtml_(); } // only this card, so a half-filled form is kept
+async function withdrawMySwap(id) {
+  if (!(await confirmModal('Withdraw this swap request?', 'Withdraw'))) return;
+  try { toast((await call('withdrawSwapRequest', leaveDraft.consultantId, id)).message); } finally { await loadMySwaps_(true); }
+}
+function paintMySwaps_() { const el = qs('#mySwapsCard'); if (el) el.innerHTML = mySwapsHtml_(); } // only this list, so a half-filled form is kept
 async function loadMySwaps_(force) {
-  const id = myScheduleId;
-  if (!id || (!force && mySwaps.id === id)) return;
+  const id = leaveDraft.consultantId;
+  if (!id || !state.latestVersion || !backendHas314_() || (!force && mySwaps.id === id)) return;
   mySwaps = { id: id, list: null, failed: false }; paintMySwaps_();
   const mine = mySwaps;
   try { mine.list = await callQuiet('getMySwaps', id); } catch (e) { mine.failed = true; }
@@ -603,12 +652,14 @@ let todoState = { info: null, source: null };
 function todoItems_(info, versions, conflicts, meta, today) {
   const items = [], n = (count, one, many) => count + ' ' + (count === 1 ? one : many);
   const drafts = (versions || []).filter(v => v.Status === 'Draft');
-  if (info && info.pendingLeave) items.push({ text: n(info.pendingLeave, 'leave request is waiting', 'leave requests are waiting'), label: 'Review', action: "showTab('requests')" });
+  if (info && info.pendingLeave) items.push({ text: n(info.pendingLeave, 'leave request is waiting', 'leave requests are waiting') + (info.pendingLeaveSoon ? ', ' + (info.pendingLeaveSoon === info.pendingLeave ? '' : info.pendingLeaveSoon + ' ') + 'starting within two weeks' : ''), label: 'Review', action: "showTab('requests')" });
   if (info && info.pendingSwaps) items.push({ text: n(info.pendingSwaps, 'swap request is waiting', 'swap requests are waiting'), label: 'Review', action: 'openSwaps()' });
   if (drafts.length) items.push({ text: n(drafts.length, 'draft is not published', 'drafts are not published'), label: 'Open', action: 'openDrafts()' });
   const open = meta ? (conflicts || []).filter(c => /UNCOVERED|NO_TEAM_COVER/.test(c.Rule || '') && addDaysISO_(rotaWeekStart_(meta, c.WeekNo), 6) >= today) : [];
   const weeks = Array.from(new Set(open.map(c => Number(c.WeekNo))));
   if (weeks.length) items.push({ text: 'Inpatient is not fully covered in Week ' + weeks.slice(0, 5).map(w => weekNum_(w, meta)).join(', ') + (weeks.length > 5 ? ' and ' + (weeks.length - 5) + ' more' : ''), label: 'Edit', action: "showTab('editor')" });
+  const ends = String((meta || {}).EndDate || '').slice(0, 10);
+  if (ends && addDaysISO_(today, 56) >= ends && !drafts.some(v => String(v.EndDate || '').slice(0, 10) > ends)) items.push({ text: (ends < today ? 'The rota ended on ' : 'The rota ends on ') + niceDate_(ends) + ', and the next one is not made yet', label: 'Create', action: "openAdminPage('build')" });
   const b = info && info.backup;
   if (b && (b.problem || b.overdue || !b.weekly || !b.lastBackupAt)) items.push({ text: b.problem ? 'The last backup had a problem' : b.overdue ? 'The monthly backup is overdue' : !b.lastBackupAt ? 'No backup has been made yet' : 'Automatic backups are off', label: 'Open', action: "showTab('settings')" });
   return items;
@@ -624,6 +675,17 @@ async function loadTodo_() {
   try { mine.info = await callQuiet('getAdminTodo', adminToken); } catch (e) { mine.failed = true; }
   const el = qs('#todoCard');
   if (todoState === mine && el) el.outerHTML = todoHtml_();
+  if (todoState === mine) paintBadge_();
+}
+// How many requests are waiting: from the loaded lists when there are any, otherwise from the to-do counts.
+function waitingCounts_() {
+  const info = todoState.info || {}, pending = list => list.filter(x => x.Status === 'Pending').length;
+  return { leave: leaveApprovalDataLoaded ? pending(state.adminLeaveRequests || []) : info.pendingLeave || 0, swaps: isMainAdmin() ? swapState.list ? pending(swapState.list) : info.pendingSwaps || 0 : 0 };
+}
+function paintBadge_() {
+  const el = qs('#requestsBadge'); if (!el) return;
+  const c = waitingCounts_(), n = adminUnlocked ? c.leave + c.swaps : 0;
+  el.textContent = n > 99 ? '99+' : n; el.classList.toggle('hide', !n); el.setAttribute('aria-label', n + ' waiting');
 }
 async function openSwaps() { insightsSection = 'swaps'; await showTab('insights'); }
 
@@ -646,19 +708,20 @@ function auditSentence_(x) {
     return sunday ? 'Week ' + calendarWeekNo_(sunday, 1) + ' (' + shortDate_(sunday) + ')' : 'Week ' + no + ' of the rota';
   };
   const swap = 'a swap' + (d.weekA ? ' for ' + week(d.weekStartA, d.weekA) + (d.weekB ? ' and ' + week(d.weekStartB, d.weekB) : '') : '');
+  const days = (from, to) => from && to ? niceRange_(from, to) : 'dates not recorded';
   const text = {
     ADMIN_LOGIN: 'signed in', ADMIN_LOGOUT: 'signed out', ADMIN_PIN_CHANGED: 'changed the admin PIN',
-    LEAVE_SUBMITTED: `asked for leave, ${d.startDate} to ${d.endDate}`, LEAVE_UPDATED: `changed a leave request to ${d.startDate} to ${d.endDate}`,
+    LEAVE_SUBMITTED: `asked for leave, ${days(d.startDate, d.endDate)}`, LEAVE_UPDATED: `changed a leave request to ${days(d.startDate, d.endDate)}`, LEAVE_WITHDRAWN: `withdrew a leave request, ${days(d.startDate, d.endDate)}`,
     LEAVE_APPROVED: `approved leave for ${who}` + (d.amendmentNo ? `, which updated the rota${amend}` : '; the rota did not change'),
     LEAVE_REJECTED: `rejected leave for ${who}` + (d.note ? '. Reason: ' + d.note : ''),
     LEAVE_CANCELLED: `cancelled leave for ${who}` + (d.amendmentNo ? `, which updated the rota${amend}` : ''),
-    APPROVED_LEAVE_AMENDED: `changed approved leave for ${who} from ${d.oldStart} to ${d.oldEnd}, into ${d.newStart} to ${d.newEnd}`,
-    SWAP_SUBMITTED: `asked for ${swap}`, SWAP_DRAFTED: 'approved a swap as a draft', SWAP_REJECTED: 'rejected a swap',
+    APPROVED_LEAVE_AMENDED: `changed approved leave for ${who} from ${days(d.oldStart, d.oldEnd)} to ${days(d.newStart, d.newEnd)}`,
+    SWAP_SUBMITTED: `asked for ${swap}`, SWAP_DRAFTED: 'approved a swap as a draft', SWAP_REJECTED: 'rejected a swap', SWAP_WITHDRAWN: 'withdrew a swap request',
     MANUAL_ROTA_PUBLISHED: `edited ${week(d.weekStart, d.weekNo)} by hand${amend}${why}`,
     ROTA_DRAFT_CREATED: 'created a draft' + amend, ROTA_DRAFT_DELETED: 'deleted a draft' + amend, ROTA_DRAFT_PUBLISHED: 'published a draft' + amend,
     ROTA_VERSION_VOIDED: 'voided a version' + amend + why, ROTA_VERSION_RESTORED: 'restored an older version' + amend + why, ROTA_EXPORTED: 'downloaded the rota' + amend,
-    CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `marked ${consultantName(x.TargetID)} inactive from ${d.inactiveFrom}${amend}`,
-    TEAM_CREATED: `created the team ${who}`, TEAM_UPDATED: `changed the team ${who}`, SUBTEAM_COVERAGE_CHOICE: `chose ${d.subTeam} as the post to cover in the week of ${d.weekStart}`,
+    CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `marked ${consultantName(x.TargetID)} inactive from ${d.inactiveFrom ? niceDate_(d.inactiveFrom) : 'a date not recorded'}${amend}`,
+    TEAM_CREATED: `created the team ${who}`, TEAM_UPDATED: `changed the team ${who}`, SUBTEAM_COVERAGE_CHOICE: `chose ${d.subTeam} as the post to cover in the week of ${d.weekStart ? niceDate_(d.weekStart) : '-'}`,
     SUBADMIN_CREATED: `added the sub-admin ${who}`, SUBADMIN_UPDATED: `changed the sub-admin ${who}`, HOLIDAYS_SAVED: 'saved the holiday list',
     BACKUP_CREATED: 'made a backup' + (d.problem ? ', with a warning' : ''), BACKUP_CHECKED: 'tested the newest backup' + (d.problems ? ' and found problems' : ': complete'),
     SAFE_REPAIR_RUN: 'ran Safe Repair', HISTORICAL_ASSIGNMENTS_ARCHIVED: 'archived old assignments', ROTA_DATA_RESET: 'cleared the generated rota'
@@ -669,7 +732,7 @@ function auditSentence_(x) {
 }
 function historyHtml_(rows) {
   return rows.map(x => { const s = auditSentence_(x);
-    return `<div class="teamblock"><div class="small muted">${esc(x.Timestamp || '')}</div><div><b>${esc(x.ActorName || 'Someone')}</b> ${esc(s.text)}</div>${s.versionId && backendHas314_() ? `<div class="btns"><button class="btn secondary" onclick="showVersionChanges('${esc(s.versionId)}')">See the weeks that changed</button></div>` : ''}<details class="small muted"><summary>Technical details</summary><div class="auditDetails">${esc(x.Action || '')} · ${esc(x.TargetType || '')} ${esc(x.TargetID || '')}\n${esc(x.Details || '-')}</div></details></div>`; }).join('');
+    return `<div class="reqRow"><div><b>${esc(x.ActorName || 'Someone')}</b> ${esc(s.text)}</div>${s.versionId && backendHas314_() ? `<div><button class="linkBtn" onclick="showVersionChanges('${esc(s.versionId)}')">See the weeks that changed</button></div>` : ''}<details class="small muted"><summary>${esc(/^\d{4}-\d\d-\d\d /.test(x.Timestamp || '') ? niceDate_(x.Timestamp) + ', ' + String(x.Timestamp).slice(11, 16) : x.Timestamp || 'Details')}</summary><div class="auditDetails">${esc(x.Action || '')} · ${esc(x.TargetType || '')} ${esc(x.TargetID || '')}\n${esc(x.Details || '-')}</div></details></div>`; }).join('');
 }
 async function showVersionChanges(versionId) {
   if (!backendHas314_()) { showError('This needs the 3.14 backend. Deploy the new Code.gs first.'); return; }
@@ -761,27 +824,31 @@ function linkLabels_(root) {
   };
   renderLeave = function () {
     baseLeave();
-    if (state.latestVersion && backendHas313_()) qs('#tab-leave').insertAdjacentHTML('beforeend', `<div class="card"><h2>Request a swap</h2><p class="sub">The administrator approves swaps before anything changes.</p>${swapFormHtml_('Send swap request')}</div>${backendHas314_() ? mySwapsHtml_() : ''}`);
-    if (state.latestVersion && backendHas314_() && currentTab === 'leave') loadMySwaps_();
+    if (!state.latestVersion || !backendHas313_()) return;
+    const swap = requestKind === 'swap';
+    qs('#requestKind').innerHTML = `<div class="seg"><button aria-pressed="${!swap}" onclick="chooseRequestKind('leave')">Leave</button><button aria-pressed="${swap}" onclick="chooseRequestKind('swap')">Swap a week</button></div>`;
+    if (swap) { qs('#leaveForm').classList.add('hide'); qs('#requestKind').insertAdjacentHTML('beforeend', `<div id="swapPanel">${swapFormHtml_('Send swap request')}</div>`); }
+    paintMySwaps_();
+    if (currentTab === 'leave') loadMySwaps_();
   };
   renderAdmin = function () {
     baseAdmin(); renderDraftBanner();
     if (!adminUnlocked || !adminDataLoaded || adminDataLoading || !isMainAdmin()) return;
     if (backendHas314_() && todoState.source !== state.rotaVersions) loadTodo_(); // new admin data, new list
-    const first = qs('#tab-admin .card'); if (first) first.insertAdjacentHTML('beforebegin', todoHtml_());
+    if (!adminPage) qs('#tab-admin').insertAdjacentHTML('afterbegin', todoHtml_());
   };
   renderSettings = function () {
     baseSettings();
     if (!adminUnlocked || !isMainAdmin()) return;
-    qs('#tab-settings').insertAdjacentHTML('beforeend', healthHtml_() + backupHtml_());
+    qs('#setupChecks').innerHTML = healthHtml_() + backupHtml_();
     if (!backupState.info && !backupState.failed) loadBackupStatus_();
   };
   refreshNav = function () {
     baseNav();
-    const btn = document.querySelector('nav button[data-tab="insights"]');
     const allowed = adminUnlocked && !!(state.adminSession || {}).isMainAdmin;
-    if (btn) btn.classList.toggle('hide', !allowed);
     if (!allowed) { swapState = { list: null, loading: false, preview: {} }; holidayState = { list: null, loading: false }; backupState = { info: null, loading: false, failed: false }; todoState = { info: null, source: null }; healthState = null; backupCheck = null; renderDraftBanner(); }
+    else if (!adminDataLoaded && !adminDataLoading && !todoState.info && !todoState.source && backendHas314_()) loadTodo_(); // the count on the Requests button
+    paintBadge_();
   };
   const app = qs('#app');
   if (app && window.MutationObserver) {
@@ -792,6 +859,22 @@ function linkLabels_(root) {
       setTimeout(() => { queued = false; linkLabels_(app); }, 50);
     }).observe(app, { childList: true, subtree: true });
   }
+  // Opened again after a while: fetch the rota quietly, and say so only when it changed.
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!hiddenAt || Date.now() - hiddenAt < 5 * 60000 || startupRefreshing || rotaLoading) return;
+    hiddenAt = 0;
+    const before = (state.latestVersion || {}).VersionID;
+    let fresh; try { fresh = await callQuiet('getStartupPayload'); } catch (e) { return; }
+    if (((fresh || {}).latestVersion || {}).VersionID === before || (state.latestVersion || {}).VersionID !== before) return;
+    if (currentTab === 'editor' && editorDirty) { toast('The rota was changed by someone else. Reload before you publish.'); return; }
+    applyStartupPayload_(fresh); saveCurrentStartupCache_(); updateVersionLine();
+    state.editorWeek = null; state.editorWeekList = null;
+    if (adminUnlocked) { adminDataLoaded = false; leaveApprovalDataLoaded = false; todoState = { info: null, source: null }; }
+    toast('The rota was updated.');
+    if (currentTab === 'rota') renderRota(); else if (adminUnlocked && currentTab !== 'leave' && !qs('.modalOverlay')) showTab(currentTab, { keepPage: true, fromBack: true });
+  });
   refreshNav();
   render();
 })();

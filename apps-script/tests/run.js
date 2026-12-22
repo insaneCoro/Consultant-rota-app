@@ -495,7 +495,7 @@ test('Notes: text that looks like a formula stays text, also after later updates
     assert.strictEqual(sent.ok, true, sent.error);
     const id = sent.result.leave.LeaveID;
     env.updateRow_('LeaveRequests', 'LeaveID', id, { AdminNote: text }); // rewrites the whole row
-    const row = send('getLeaveRequestsForConsultant', ['A']).result.find(l => l.LeaveID === id);
+    const row = env.readObjects_('LeaveRequests').find(l => l.LeaveID === id);
     assert.deepStrictEqual([row.UserNote, row.AdminNote], [text, text]);
   });
   const archive = env.SpreadsheetApp.create('x');
@@ -823,10 +823,10 @@ function featureFns() {
   const ctx = { safeLocalGet: () => '', qs: () => null, window: {}, console };
   const noop = () => {};
   ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render', 'chip', 'renderAuditLog'].forEach(n => ctx[n] = noop);
-  Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null } });
+  Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null, addEventListener: noop } });
   vm.createContext(ctx);
   const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
-  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
+  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_', 'niceDate_', 'niceRange_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
   vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
   return ctx;
 }
@@ -925,6 +925,111 @@ test('Screens: the to-do list shows what is waiting and stays empty otherwise', 
   assert.deepStrictEqual(items({ pendingLeave: 0, pendingSwaps: 0, backup: fine }, [{ Status: 'Official' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 1 }]), []);
   assert.deepStrictEqual(items({ pendingLeave: 1, pendingSwaps: 2, backup: Object.assign({}, fine, { overdue: true }) }, [{ Status: 'Draft' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 3 }]),
     ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 4', 'The monthly backup is overdue']);
+});
+
+// ---------- 3.15: leave requests ----------
+const ask = (env, id, from, to, note) => api(env, 'submitLeaveRequest', [{ ConsultantID: id, StartDate: from, EndDate: to, Note: note || '' }]);
+const leaveRow = (env, id) => env.readObjects_('LeaveRequests').find(l => l.LeaveID === id);
+
+test('Leave: the same dates cannot be asked for twice, and a typing mistake of years is refused', () => {
+  const { env, t } = signedIn(), first = ask(env, 'A', '2027-02-07', '2027-02-13');
+  assert.strictEqual(first.ok, true, first.error);
+  assert.match(ask(env, 'A', '2027-02-13', '2027-02-20').error, /already a waiting request/);
+  assert.strictEqual(ask(env, 'A', '2027-02-14', '2027-02-20').ok, true, 'the day after is fine');
+  assert.strictEqual(ask(env, 'B', '2027-02-07', '2027-02-13').ok, true, 'someone else is fine');
+  assert.match(ask(env, 'C', '2027-02-07', '2029-02-07').error, /longer than a year/);
+  assert.match(ask(env, 'C', '2027-02-07', '2027-02-01').error, /before start/);
+  const id = first.result.leave.LeaveID;
+  assert.strictEqual(api(env, 'updateLeaveRequest', [{ LeaveID: id, ConsultantID: 'A', StartDate: '2027-02-06', EndDate: '2027-02-12' }]).ok, true, 'its own old dates do not count');
+  assert.match(api(env, 'updateLeaveRequest', [{ LeaveID: id, ConsultantID: 'A', StartDate: '2027-02-06', EndDate: '2027-02-15' }]).error, /already a waiting request/);
+  assert.strictEqual(api(env, 'approveLeave', [t, id, '']).ok, true);
+  assert.match(ask(env, 'A', '2027-02-10', '2027-02-10').error, /already approved leave/);
+});
+
+test('Leave: a rejected or withdrawn request does not block a new one, and floods are stopped', () => {
+  const { env, t } = signedIn(), one = ask(env, 'A', '2027-02-07', '2027-02-13').result.leave.LeaveID;
+  api(env, 'rejectLeave', [t, one, 'Too many away']);
+  const two = ask(env, 'A', '2027-02-07', '2027-02-13').result.leave.LeaveID;
+  assert.strictEqual(api(env, 'withdrawLeaveRequest', ['A', two]).ok, true);
+  assert.strictEqual(ask(env, 'A', '2027-02-07', '2027-02-13').ok, true);
+  let sent = 1, r;
+  while ((r = ask(env, 'B', '2028-01-01', '2028-01-01')).ok && sent < 80) { env.updateRow_('LeaveRequests', 'LeaveID', r.result.leave.LeaveID, { ConsultantID: 'X' }); sent++; }
+  assert.deepStrictEqual([sent, /Too many leave requests/.test(r.error)], [50, true]);
+});
+
+test('Leave: notes stay with the administrator, and an empty note keeps the stored one', () => {
+  const { env, t } = signedIn(), id = ask(env, 'A', '2027-02-07', '2027-02-13', 'private words').result.leave.LeaveID;
+  const seen = () => api(env, 'getLeaveRequestsForConsultant', ['A']);
+  assert.ok(!JSON.stringify(seen()).includes('private words')); assert.strictEqual(seen().result[0].HasNote, true);
+  api(env, 'updateLeaveRequest', [{ LeaveID: id, ConsultantID: 'A', StartDate: '2027-02-07', EndDate: '2027-02-14', Note: '' }]);
+  assert.strictEqual(leaveRow(env, id).UserNote, 'private words');
+  assert.ok(JSON.stringify(api(env, 'getAdminLeaveData', [t])).includes('private words'));
+  api(env, 'approveLeave', [t, id, 'admin only']);
+  assert.ok(!JSON.stringify(seen()).includes('admin only'));
+  const no = ask(env, 'B', '2027-03-07', '2027-03-13').result.leave.LeaveID;
+  api(env, 'rejectLeave', [t, no, 'Two are away already']);
+  assert.strictEqual(api(env, 'getLeaveRequestsForConsultant', ['B']).result[0].AdminNote, 'Two are away already');
+});
+
+test('Leave: the administrator sees the first dates, and cannot approve dates that changed meanwhile', () => {
+  const { env, t } = signedIn(), id = ask(env, 'A', '2027-02-07', '2027-02-13').result.leave.LeaveID;
+  const change = (from, to) => { const r = api(env, 'updateLeaveRequest', [{ LeaveID: id, ConsultantID: 'A', StartDate: from, EndDate: to }]); assert.strictEqual(r.ok, true, r.error); return leaveRow(env, id).ChangedFrom; };
+  assert.strictEqual(change('2027-02-07', '2027-02-20'), '2027-02-07 to 2027-02-13');
+  assert.strictEqual(change('2027-02-07', '2027-02-27'), '2027-02-07 to 2027-02-13', 'the first dates are kept');
+  assert.match(api(env, 'approveLeave', [t, id, '', { StartDate: '2027-02-07', EndDate: '2027-02-13' }]).error, /changed the dates/);
+  assert.strictEqual(leaveRow(env, id).Status, 'Pending');
+  assert.strictEqual(change('2027-02-07', '2027-02-13'), '', 'back to the first dates');
+  assert.strictEqual(api(env, 'approveLeave', [t, id, '', { StartDate: '2027-02-07', EndDate: '2027-02-13' }]).ok, true);
+});
+
+test('Withdraw: only the person, only while waiting, and the record stays', () => {
+  const { env, t } = signedIn(), id = ask(env, 'A', '2027-02-07', '2027-02-13').result.leave.LeaveID;
+  assert.match(api(env, 'withdrawLeaveRequest', ['B', id]).error, /not found/);
+  const versions = env.readObjects_('RotaVersions').length;
+  assert.strictEqual(api(env, 'withdrawLeaveRequest', ['A', id]).ok, true);
+  assert.strictEqual(leaveRow(env, id).Status, 'Withdrawn'); assert.strictEqual(env.readObjects_('RotaVersions').length, versions);
+  assert.match(api(env, 'withdrawLeaveRequest', ['A', id]).error, /no longer waiting/);
+  assert.match(api(env, 'approveLeave', [t, id, '']).error, /no longer waiting/);
+  assert.match(api(env, 'rejectLeave', [t, id, '']).error, /no longer waiting/);
+  assert.deepStrictEqual(plain(api(env, 'checkLeaveAvailability', [{ ConsultantID: 'B', StartDate: '2027-02-07', EndDate: '2027-02-13' }]).result.overlaps.overlaps), []);
+  const pair = findSwap(env, 40); api(env, 'submitSwapRequest', [pair]);
+  const swap = api(env, 'getMySwaps', [pair.ConsultantAID]).result[0].id, other = ['A', 'B', 'C', 'D'].find(x => x !== pair.ConsultantAID && x !== pair.ConsultantBID);
+  assert.match(api(env, 'withdrawSwapRequest', [other, swap]).error, /not found/);
+  assert.strictEqual(api(env, 'withdrawSwapRequest', [pair.ConsultantBID, swap]).ok, true);
+  assert.match(api(env, 'createSwapDraft', [t, swap]).error, /Withdrawn/);
+  const audit = env.readObjects_('AuditLog').map(x => x.Action);
+  assert.ok(audit.includes('LEAVE_WITHDRAWN') && audit.includes('SWAP_WITHDRAWN'));
+});
+
+test('Leave: an older sheet gets the new column and keeps its rows', () => {
+  const { env } = signedIn(), id = ask(env, 'A', '2027-02-07', '2027-02-13', 'n').result.leave.LeaveID;
+  const sheet = env.getDb_().getSheetByName('LeaveRequests'), at = sheet.data[0].indexOf('ChangedFrom');
+  assert.ok(at > 0); sheet.data.forEach(r => r.splice(at, 1));
+  const before = JSON.stringify(sheet.data);
+  env.CacheService.getScriptCache().remove(vm.runInContext('DB_READY_CACHE_KEY_', env));
+  api(env, 'getLeaveRequestsForConsultant', ['A']);
+  assert.strictEqual(sheet.data[0][at], 'ChangedFrom');
+  assert.strictEqual(JSON.stringify(sheet.data.map(r => r.slice(0, at))), before);
+  assert.strictEqual(leaveRow(env, id).UserNote, 'n');
+});
+
+test('Screens: dates read naturally, and a request shows how many would be left', () => {
+  const f = featureFns();
+  assert.deepStrictEqual([['2027-02-07', '2027-02-07'], ['2027-02-07', '2027-02-20'], ['2027-02-28', '2027-03-06'], ['2026-12-27', '2027-01-02']].map(x => f.niceRange_(x[0], x[1])),
+    ['7 Feb 2027', '7 – 20 Feb 2027', '28 Feb – 6 Mar 2027', '27 Dec 2026 – 2 Jan 2027']);
+  const people = ['A', 'B', 'C', 'D'].map(x => ({ ConsultantID: x, Name: 'Dr ' + x, TeamID: 'T', CurrentStatus: 'Active' })), team = { TeamID: 'T', TeamType: 'SubTeam' }, meta = { StartDate: '2027-01-03', Weeks: 10 };
+  const leaves = [{ ConsultantID: 'B', Status: 'Approved', StartDate: '2027-01-12', EndDate: '2027-01-12' }, { ConsultantID: 'C', Status: 'Pending', StartDate: '2027-01-03', EndDate: '2027-01-30' }];
+  const room = f.leaveRoom_({ ConsultantID: 'A', Status: 'Pending', StartDate: '2027-01-05', EndDate: '2027-01-20' }, team, people, leaves, meta);
+  assert.deepStrictEqual([room.start, room.available, room.needed, plain(room.pending)], ['2027-01-10', 2, 2, ['Dr C']]);
+  assert.strictEqual(f.leaveRoom_({ ConsultantID: 'A', StartDate: '2028-01-05', EndDate: '2028-01-20' }, team, people, leaves, meta), null);
+});
+
+test('Screens: the to-do list warns before the rota ends and about leave that starts soon', () => {
+  const f = featureFns(), meta = { StartDate: '2026-07-05', EndDate: '2027-07-03' }, info = { pendingLeave: 3, pendingLeaveSoon: 1, backup: { lastBackupAt: 'x', weekly: true } };
+  const items = (day, versions) => plain(f.todoItems_(info, versions || [], [], meta, day)).map(x => x.text);
+  assert.deepStrictEqual(items('2027-05-07'), ['3 leave requests are waiting, 1 starting within two weeks']);
+  assert.strictEqual(items('2027-05-08')[1], 'The rota ends on 3 Jul 2027, and the next one is not made yet');
+  assert.ok(!items('2027-05-08', [{ Status: 'Draft', EndDate: '2028-07-01' }]).some(x => /rota ends/.test(x)));
 });
 
 // Optional "1/4": every fourth test, so four processes together run them all exactly once.

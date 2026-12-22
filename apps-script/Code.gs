@@ -202,7 +202,6 @@ const API_WHITELIST_ = {
   voidRotaVersion: voidRotaVersion,
   restoreRotaVersion: restoreRotaVersion,
   deleteDraftRota: deleteDraftRota,
-  resetRotaData: resetRotaData,
   publishManualEditedWeek: publishManualEditedWeek,
   exportLatestRota: exportLatestRota,
   getDraftComparison: getDraftComparison,
@@ -2069,63 +2068,6 @@ function deleteDraftRota(adminPin, versionId) {
     lock.releaseLock();
   }
 }
-
-function resetRotaData(adminPin, confirmText) {
-  requireAdminPin_(adminPin);
-  // Production guard: deleting every rota period/version/assignment and trashing the
-  // archive files must be explicitly enabled per deployment (e.g. staging only) via
-  // Apps Script -> Project Settings -> Script Properties: ALLOW_ROTA_RESET = YES.
-  if (String(PropertiesService.getScriptProperties().getProperty('ALLOW_ROTA_RESET') || '').trim().toUpperCase() !== 'YES') {
-    throw new Error('Clear Generated Rota is disabled on this deployment to protect rota history. Nothing was changed.');
-  }
-  setupDatabase();
-  if (String(confirmText || '').trim() !== 'RESET ROTA') throw new Error('Type RESET ROTA to confirm.');
-  const lock = LockService.getDocumentLock();
-  lock.waitLock(30000); resetReadMemo_();
-  try {
-    const before = {
-      periods: readObjects_(SHEETS.RotaPeriods).length,
-      versions: readObjects_(SHEETS.RotaVersions).length,
-      assignments: readObjects_(SHEETS.RotaAssignments).length,
-      conflicts: readObjects_(SHEETS.ConflictLog).length,
-      overrides: readObjects_(SHEETS.OverrideLog).length
-    };
-
-    // Archive spreadsheets created by this app are moved to Drive trash during a confirmed full rota reset.
-    const trashedArchives = trashAssignmentArchives_();
-    // Use physical row deletion, not clearContent().
-    // This avoids old blank rows, stale filters, and UI/export reads that can appear as if the old rota still exists.
-    deleteAllDataRows_(SHEETS.RotaAssignments);
-    deleteAllDataRows_(SHEETS.RotaVersions);
-    deleteAllDataRows_(SHEETS.RotaPeriods);
-    deleteAllDataRows_(SHEETS.ConflictLog);
-    deleteAllDataRows_(SHEETS.OverrideLog);
-    // The old export doc no longer matches any existing version - start fresh next export.
-    updateSetting_('CurrentExportDocId', '');
-    updateSetting_('CurrentExportDocUrl', '');
-
-    const after = {
-      periods: readObjects_(SHEETS.RotaPeriods).length,
-      versions: readObjects_(SHEETS.RotaVersions).length,
-      assignments: readObjects_(SHEETS.RotaAssignments).length,
-      conflicts: readObjects_(SHEETS.ConflictLog).length,
-      overrides: readObjects_(SHEETS.OverrideLog).length
-    };
-
-    appendAudit_(authenticateAdmin_(adminPin), 'ROTA_DATA_RESET', 'RotaSystem', 'ALL', before);
-    warmPublicStartupCache_();
-    return {
-      ok: true,
-      message: `Generated rota reset complete. Removed ${before.periods} rota period(s), ${before.versions} rota version(s), ${before.assignments} live assignment row(s), ${before.conflicts} conflict row(s), and ${before.overrides} override row(s). ${trashedArchives} assignment archive file(s) were moved to Drive trash. Teams, consultants, and leave requests were kept.`,
-      before: before,
-      after: after,
-      state: getAdminData(adminPin)
-    };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
 
 function appendManualNameRows_(rows, versionId, weekNo, weekStartIso, weekEndIso, teamId, place, text) {
   parseManualNames_(text).forEach(name => {
@@ -4258,16 +4200,6 @@ function archiveHistoricalAssignments(adminToken, confirmText) {
   }
 }
 
-function trashAssignmentArchives_() {
-  const ids = {};
-  readObjects_(SHEETS.RotaPeriods).forEach(p => { if (p.ArchiveSpreadsheetID) ids[String(p.ArchiveSpreadsheetID)] = true; });
-  let trashed = 0;
-  Object.keys(ids).forEach(id => {
-    try { DriveApp.getFileById(id).setTrashed(true); trashed++; } catch (_) {}
-  });
-  return trashed;
-}
-
 function getRotaVersions_(knownPeriods) {
   const periods = {};
   (knownPeriods || getRotaPeriods_()).forEach(p => periods[String(p.PeriodID)] = p);
@@ -4289,21 +4221,6 @@ function getRotaVersions_(knownPeriods) {
   });
   return versions;
 }
-
-function deleteAllDataRows_(sheetName) {
-  if (ADMIN_READ_MEMO_) delete ADMIN_READ_MEMO_[sheetName];
-  const sh = ensureSheet_(sheetName, HEADERS[sheetName]);
-  const last = sh.getLastRow();
-  if (last <= 1) return;
-  // Sheets refuses to delete every non-frozen row in one call. If there is no spare row
-  // below the data, add one first so at least one non-frozen row survives the deletion.
-  if (sh.getMaxRows() <= last) {
-    sh.insertRowAfter(sh.getMaxRows());
-  }
-  sh.deleteRows(2, last - 1);
-  if (sheetAffectsPublicStartup_(sheetName)) invalidatePublicStartupCache_();
-}
-
 
 function removeVersionAssignmentsFromLive_(versionId) {
   // Deletes only this version's rows (bottom-up, in contiguous blocks). Rows of other

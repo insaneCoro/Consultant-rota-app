@@ -100,18 +100,15 @@ test('Migration: archiving history keeps Official/Draft rows exactly and removes
   assert.deepStrictEqual(liveRows(env).map(x => x.VersionID + x.ConsultantID), ['V2B', 'V2D']);
 });
 
-test('U3: Clear Generated Rota is refused unless ALLOW_ROTA_RESET=YES', () => {
+
+test('U3: the app has no way to clear the rota history', () => {
   const env = baseEnv();
-  env.requireAdminPin_ = () => ({ isMainAdmin: true, name: 'Admin' });
-  env.authenticateAdmin_ = env.requireAdminPin_;
-  env.getAdminData = () => ({});
   seed(env, SA, [assignment('V2', 1, 'TCU', 'B')]);
-  assert.throws(() => env.resetRotaData('t', 'RESET ROTA'), /disabled on this deployment/);
+  env.PropertiesService.getScriptProperties().setProperty('ALLOW_ROTA_RESET', 'YES'); // the old switch does nothing now
+  assert.strictEqual(typeof env.resetRotaData, 'undefined');
+  const out = JSON.parse(env.doPost({ postData: { contents: JSON.stringify({ fn: 'resetRotaData', args: ['t', 'RESET ROTA'] }) } }));
+  assert.strictEqual(out.ok, false);
   assert.strictEqual(liveRows(env).length, 1);
-  assert.strictEqual(env.readObjects_('RotaVersions').length, 2);
-  env.PropertiesService.getScriptProperties().setProperty('ALLOW_ROTA_RESET', 'YES');
-  env.resetRotaData('t', 'RESET ROTA');
-  assert.strictEqual(liveRows(env).length, 0, 'staging can still reset when explicitly enabled');
 });
 
 test('End-to-end: approved leave amendment archives the old official, preserves past weeks, recalculates future', () => {

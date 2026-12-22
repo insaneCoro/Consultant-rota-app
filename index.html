@@ -1309,7 +1309,6 @@ function renderAdmin(){
       <details class="adminPanel"><summary>Mark Consultant Inactive</summary><div class="adminPanelBody"><div class="card"><h2>Mark Consultant Inactive</h2><label>Consultant</label><select id="inactiveConsultant">${consultantOptions('', true)}</select><div class="row"><div><label>Inactive from</label><input type="date" id="inactiveFrom"></div><div><label>Reason / note</label><input id="inactiveNote"></div></div><div class="btns"><button class="btn secondary" onclick="previewInactive()">Preview Impact</button><button class="btn bad" onclick="confirmInactive()">Confirm Inactive</button></div><div id="inactivePreview"></div></div></div></details>
       <details class="adminPanel"><summary>Performance Diagnostics</summary><div class="adminPanelBody"><div class="card"><h2>Recent request timings</h2><p class="small muted">Local browser-session timings only. Check Apps Script Executions for server-side Sheet reads/writes. No credentials or consultant details are stored here.</p><div id="perfDiagBody">${renderPerfDiagnostics_()}</div><div class="btns"><button class="btn secondary" onclick="refreshPerfDiagnostics_()">Refresh timings</button></div></div></div></details>
       <details class="adminPanel"><summary>History</summary><div class="adminPanelBody"><div class="card"><h2>What happened, and why</h2><p class="sub">Records approvals, publishing, manual edits, settings changes, exports, and other important actions. PIN values are never written to this log.</p><div class="btns"><button class="btn secondary" onclick="loadAuditLog(true)">Load / Refresh History</button></div><div id="auditLogPanel">${renderAuditLog()}</div></div></div></details>
-      <details class="adminPanel"><summary>Danger Zone</summary><div class="adminPanelBody"><div class="card"><h2>Danger Zone</h2><p class="sub dangerText">Clears generated rota periods, versions, assignments, conflicts, and override logs only. Teams, consultants, and leave requests remain.</p><button class="btn bad" onclick="resetRotaOnly()">Clear Generated Rota</button></div></div></details>
     </div>`;
   updateCreateTeamPriorityOptions_();
   updateAddConsultantSubTeam_();
@@ -1432,22 +1431,6 @@ async function restoreVersion(id){
 async function deleteDraftVersion(id){
   if(!(await confirmModal('Permanently delete this draft rota? This only works for draft versions.'))) return;
   const r=await adminCall('deleteDraftRota',id); toast(r.message); await refreshAdminState({auditChanged:true});
-}
-async function resetRotaOnly(){
-  const text = await promptModal('This clears generated rota periods, versions, and assignments only. Teams, consultants, and leave requests will remain. Type RESET ROTA to confirm.', '');
-  if(text !== 'RESET ROTA') { toast('Reset cancelled.'); return; }
-  const r = await adminCall('resetRotaData', text);
-  if(r && r.state){
-    state = r.state;
-    state.latestVersion = state.latestRota && state.latestRota.meta ? state.latestRota.meta : null;
-    refreshNav();
-    toast(r.message || 'Generated rota cleared.');
-    showTab('admin');
-  } else {
-    toast(r.message || 'Generated rota cleared.');
-    await refreshAdminState({rotaChanged:true,auditChanged:true});
-    showTab('admin');
-  }
 }
 async function exportSpecificInfo(id){
   const v = (state.rotaVersions || []).find(x=>x.VersionID===id);

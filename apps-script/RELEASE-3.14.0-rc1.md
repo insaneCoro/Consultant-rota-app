@@ -26,6 +26,8 @@ The scheduling engine and the fairness logic are unchanged. No sheet or column c
 ## Removed
 Unused backend code: getRotaWeekView, getRotaVersions, getLatestRotaWindow_, getLatestRotaViewForWeekRange_ and the old startNewRota endpoint.
 
+"Clear Generated Rota" (the Danger Zone) is gone completely: the app can no longer wipe rota history.
+
 ## Order of release
 1. Press "Back up now".
 2. Publish the website. It also works with the 3.13 backend; new parts say they need 3.14.

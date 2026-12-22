@@ -557,6 +557,11 @@ test('Website: index.html and features.js never declare the same function', () =
   assert.deepStrictEqual([...names('features.js')].filter(n => page.has(n)), []);
 });
 
+test('Website: closing a reason box never carries on with the action', () => {
+  const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
+  assert.ok(!/await promptModal\([^\n]*?\)\)\s*\|\|\s*''/.test(page), 'Cancel must not be read as an empty reason');
+});
+
 test('Holidays: saved, sorted, validated', () => {
   const { env, t } = signedIn();
   assert.strictEqual(api(env, 'saveHolidays', [t, [{ name: 'National Day', date: '2027-09-23' }, { name: 'Founding', date: '2027-02-22' }]]).ok, true);

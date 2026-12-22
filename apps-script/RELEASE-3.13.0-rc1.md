@@ -17,6 +17,15 @@ The scheduling engine is not changed.
 | New PINs: 6-8 digits, no easy patterns (old PINs still work) | Admin | Yes |
 | Public payload no longer carries consultant notes | - | Yes |
 
+## Swap rules
+- A swap follows the Manual Edit Off-duty rules: eligible, at least three weeks apart (before and after),
+  and not in the first week back from leave. Inactive consultants cannot be swapped.
+- A second request for the same pair and week is refused while one is waiting.
+- A request is refused at approval if either person's duty changed after it was sent.
+- A swap draft cannot be published once its week has started.
+- A later leave approval, Manual Edit or published draft can still recalculate a swapped week. The admin then
+  sees which swaps were changed, and they show as `Overwritten`. The scheduling engine does not protect swaps.
+
 ## Data changes
 - One new sheet, `SwapRequests`, created automatically. No existing sheet or column changes.
 - Holidays are stored as one row in `Settings`.
@@ -43,6 +52,6 @@ The scheduling engine is not changed.
 - Publish or delete any swap draft before rolling back.
 
 ## Testing
-28 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
+38 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
 and desktop sizes with made-up data. Not tested on real Google Apps Script or live data:
 Drive copies, the weekly trigger and the permission prompt in particular.

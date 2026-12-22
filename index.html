@@ -410,7 +410,7 @@ function statusPill(value){
   let cls = 'blue';
   if(['official','safe','approved','ok','active'].includes(key)) cls = 'ok';
   else if(['archived','pending','warning','yellow','draft'].includes(key)) cls = 'warn';
-  else if(['voided','cancelled','rejected','superseded','conflict','red','inactive'].includes(key)) cls = 'bad';
+  else if(['voided','cancelled','rejected','superseded','overwritten','conflict','red','inactive'].includes(key)) cls = 'bad';
   return `<span class="pill ${cls}">${esc(text)}</span>`;
 }
 function apiLoadingMessage(fn){
@@ -470,6 +470,8 @@ function requestApi(fn, args, options={}){
       }
       if(!response.ok)throw new Error(response.error||'Request failed.');
       succeeded=true;
+      // Stays on screen until closed: an approved swap was changed by this action.
+      if(response.result&&response.result.swapWarning&&typeof showError==='function')showError(response.result.swapWarning);
       return response.result;
     }catch(err){
       const transient=err.name==='AbortError'||err.name==='TypeError'||err.retryable===true;

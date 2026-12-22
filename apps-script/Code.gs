@@ -40,7 +40,7 @@ const HEADERS = {
   OverrideLog: ['OverrideID', 'VersionID', 'RequestType', 'RequestID', 'RuleBroken', 'Reason', 'CreatedAt'],
   AuditLog: ['AuditID', 'Timestamp', 'ActorName', 'ActorRole', 'ActorTeamID', 'Action', 'TargetType', 'TargetID', 'Details'],
   EligibilityHistory: ['HistoryID', 'ConsultantID', 'TeamID', 'EffectiveFrom', 'CanOffDuty', 'ConsultantType', 'SubTeamAssignment', 'RecordedAt'],
-  SwapRequests: ['SwapID', 'ConsultantAID', 'ConsultantBID', 'TeamID', 'PeriodID', 'WeekA', 'WeekB', 'Status', 'Note', 'SubmittedAt', 'DecidedAt', 'DecidedBy', 'VersionID']
+  SwapRequests: ['SwapID', 'ConsultantAID', 'ConsultantBID', 'TeamID', 'PeriodID', 'WeekA', 'WeekB', 'Status', 'Note', 'SubmittedAt', 'DecidedAt', 'DecidedBy', 'VersionID', 'OriginalDuties']
 };
 
 function doGet(e) {
@@ -659,7 +659,7 @@ function publishManualEditedWeek(adminPin, data) {
     version.Status = 'Official';
     appendAudit_(session, 'MANUAL_ROTA_PUBLISHED', 'RotaVersion', version.VersionID, { amendmentNo: version.AmendmentNo, weekNo: weekNo, reason: reason, conflictCount: conflicts.length });
     warmPublicStartupCache_();
-    return { ok: true, message: `Manual rota edit published as Amendment ${version.AmendmentNo}. Week ${weekNo} was kept as edited, and subsequent weeks were recalculated.`, version: version, conflicts: conflicts };
+    return { ok: true, message: `Manual rota edit published as Amendment ${version.AmendmentNo}. Week ${weekNo} was kept as edited, and subsequent weeks were recalculated.`, version: version, conflicts: conflicts, swapWarning: swapWarning_(latest.PeriodID, originalRows, finalRows) };
   } catch (err) {
     if (version && version.VersionID) {
       if (madeOfficial && latest) {
@@ -1306,8 +1306,12 @@ function publishDraftRota(adminPin, versionId) {
     if (basedOn) {
       if (!latest || latest.VersionID !== basedOn) throw new Error('This draft is outdated because the official rota changed after it was created. Delete this draft and create a new one from the latest official rota.');
     } else if (latest) throw new Error('This draft was created when no official rota existed, but an official rota exists now. Delete this draft and create a new one from the latest official rota.');
+    if (draft.Type === 'Swap draft' && toDate_(draft.EffectiveFrom) <= startOfWeekSunday_(new Date()))
+      throw new Error('The swapped week has already started, so this swap can no longer be published. Delete this draft.');
     if (!isNewPeriod && activePeriod && String(draft.PeriodID) !== String(activePeriod.PeriodID)) throw new Error('This amendment draft does not belong to the active rota period. Delete it and create a new draft from the active period.');
 
+    const samePeriod = !!latest && String(latest.PeriodID) === String(draft.PeriodID);
+    const oldRows = samePeriod ? getVersionAssignments_(latest.VersionID) : [], newRows = samePeriod ? getVersionAssignments_(draft.VersionID) : [];
     // Publish the validated draft first while the document lock is held. If a later archive/period
     // step fails, the catch block reverts it to Draft and restores the old official state.
     const oldOfficials = getRotaVersions_().filter(v => v.Status === 'Official');
@@ -1329,7 +1333,7 @@ function publishDraftRota(adminPin, versionId) {
     const latestAfter = getLatestVersion_();
     appendAudit_(session, 'ROTA_DRAFT_PUBLISHED', 'RotaVersion', draft.VersionID, { periodId: draft.PeriodID, periodName: draftPeriod.PeriodName, amendmentNo: draft.AmendmentNo, newPeriod: isNewPeriod });
     warmPublicStartupCache_();
-    return { ok: true, message: isNewPeriod ? `${draftPeriod.PeriodName} is now the active rota period. The previous period was archived, and Amendment 1 is live.` : `Draft Amendment ${draft.AmendmentNo} published inside ${draftPeriod.PeriodName}. Users will now see it as the latest official amendment.`, latestVersion: latestAfter };
+    return { ok: true, message: isNewPeriod ? `${draftPeriod.PeriodName} is now the active rota period. The previous period was archived, and Amendment 1 is live.` : `Draft Amendment ${draft.AmendmentNo} published inside ${draftPeriod.PeriodName}. Users will now see it as the latest official amendment.`, latestVersion: latestAfter, swapWarning: swapWarning_(draft.PeriodID, oldRows, newRows) };
   } finally { lock.releaseLock(); }
 }
 
@@ -1718,7 +1722,7 @@ function approveLeave(adminPin, leaveId, overrideReason) {
     const teamConflicts = (result.conflicts || []).filter(c => c.TeamID === leave.TeamID), level = deriveImpactLevel_(teamConflicts, leave, latest), summary = summarizeImpact_(level, teamConflicts, leave, latest);
     updateRow_(SHEETS.LeaveRequests, 'LeaveID', leaveId, { ImpactStatus: level, ImpactSummary: summary });
     appendAudit_(session, 'LEAVE_APPROVED', 'LeaveRequest', leaveId, { consultantId: leave.ConsultantID, teamId: leave.TeamID, amendmentId: result.version && result.version.VersionID, amendmentNo: result.version && result.version.AmendmentNo, overrideReason: overrideReason || '' });
-    return { ok: true, message: `Leave approved. ${result.message}`, version: result.version, conflicts: result.conflicts };
+    return { ok: true, message: `Leave approved. ${result.message}`, version: result.version, conflicts: result.conflicts, swapWarning: result.swapWarning || '' };
   } finally { lock.releaseLock(); }
 }
 
@@ -1814,7 +1818,7 @@ function amendApprovedLeave(adminToken, originalLeaveId, newStartISO, newEndISO,
     return { ok: true, message: 'Leave dates amended. Previous request preserved as Superseded. ' + result.message +
       (metadataWarning ? ' Warning: impact summary could not be written; review staging leave details.' : ''),
       leaveId: newId, supersedesLeaveId: oldLeave.LeaveID,
-      version: result.version || null, conflicts: result.conflicts || [] };
+      version: result.version || null, conflicts: result.conflicts || [], swapWarning: result.swapWarning || '' };
   } finally { lock.releaseLock(); }
 }
 
@@ -1852,7 +1856,7 @@ function cancelApprovedLeave(adminPin, leaveId, note) {
       throw new Error('Leave cancellation was rolled back because the rota amendment failed: ' + ((err && err.message) || String(err)));
     }
     appendAudit_(session, 'LEAVE_CANCELLED', 'LeaveRequest', leaveId, { consultantId: leave.ConsultantID, amendmentId: result.version && result.version.VersionID, amendmentNo: result.version && result.version.AmendmentNo });
-    return { ok: true, message: `Leave cancelled and consultant made available again. ${result.message}`, version: result.version, conflicts: result.conflicts };
+    return { ok: true, message: `Leave cancelled and consultant made available again. ${result.message}`, version: result.version, conflicts: result.conflicts, swapWarning: result.swapWarning || '' };
   } finally { lock.releaseLock(); }
 }
 
@@ -2533,7 +2537,8 @@ function createAmendmentFromDate_(effectiveDateISO, type, reason, overrideLog, a
     archiveVersion_(latest.VersionID);
     version.Status='Official';warmPublicStartupCache_();
     return {message:'Published Amendment '+version.AmendmentNo+' for '+teams.map(getTeamName_).join(', ')+
-      ' from Week '+effectiveWeek+'. Earlier weeks and other teams were preserved.',version:version,conflicts:result.conflicts,amendmentCreated:true};
+      ' from Week '+effectiveWeek+'. Earlier weeks and other teams were preserved.',version:version,conflicts:result.conflicts,amendmentCreated:true,
+      swapWarning:swapWarning_(latest.PeriodID,original,result.rows)};
   }catch(err){
     if(madeOfficial){restoreOfficialAfterRollback_(latest);try{updateRow_(SHEETS.RotaVersions,'VersionID',version.VersionID,{Status:'Draft'});}catch(_){}}
     for(const sheet of [SHEETS.RotaAssignments,SHEETS.ConflictLog,SHEETS.OverrideLog,SHEETS.RotaVersions])
@@ -5259,6 +5264,13 @@ function swapPlan_(swap) {
       return own[0];
     };
     const rowA = pick(a), rowB = pick(b);
+    [a, b].forEach(c => {
+      if (!isActiveForWeek_(c, start, addDays_(start, 6)) || isInactiveForWeek_(c, start, addDays_(start, 6)))
+        throw new Error(c.Name + ' is not active in Week ' + weekNo + '.');
+    });
+    const agreed = swapDuties_(swap).find(d => d.week === weekNo);
+    if (agreed && (agreed.a !== rowA.AssignmentPlace || agreed.b !== rowB.AssignmentPlace))
+      throw new Error('The rota changed after this swap was requested (Week ' + weekNo + '). Reject this request and ask for a new one.');
     if (String(rowA.TeamID) !== String(rowB.TeamID)) throw new Error('Both consultants must be in the same team for Week ' + weekNo + '.');
     if (rowA.AssignmentPlace === rowB.AssignmentPlace) throw new Error('Both already have ' + rowA.AssignmentPlace + ' in Week ' + weekNo + ', so there is nothing to swap.');
     const team = teams[rowA.TeamID], roles = team && isSubTeamConfigured_(team) ? subTeamNames_(team) : [];
@@ -5273,7 +5285,48 @@ function swapPlan_(swap) {
     step.rowA.ConsultantID = b.ConsultantID; step.rowB.ConsultantID = a.ConsultantID;
     [step.rowA, step.rowB].forEach(r => { r.Source = 'Swap'; });
   });
+  steps.forEach(step => [[a, step.bFrom], [b, step.aFrom]].forEach(pair => {
+    if (pair[1] === 'Off-duty') assertSwapOffDutyAllowed_(rows, pair[0], step.weekNo);
+  }));
   return { latest: latest, rows: rows, a: a, b: b, steps: steps };
+}
+
+// Same Off-duty rules as Manual Edit. A swap does not recalculate later weeks, so
+// the three-week gap is checked in both directions. rows: the rota after the swap.
+function assertSwapOffDutyAllowed_(rows, person, weekNo) {
+  if (String(person.CanOffDuty) !== 'Yes') throw new Error(person.Name + ' is not eligible for Off-duty in Consultant Settings.');
+  const own = rows.filter(r => r.ConsultantID === person.ConsultantID);
+  if (own.some(r => Number(r.WeekNo) === weekNo - 1 && r.AssignmentPlace === 'Leave'))
+    throw new Error(person.Name + ' returns from leave in Week ' + weekNo + ', so that week cannot be Off-duty.');
+  const near = own.find(r => r.AssignmentPlace === 'Off-duty' && Number(r.WeekNo) !== weekNo && Math.abs(Number(r.WeekNo) - weekNo) <= 2);
+  if (near) throw new Error(person.Name + ' is also Off-duty in Week ' + near.WeekNo + '. Keep at least three weeks between Off-duty weeks (Week ' + weekNo + ').');
+}
+
+// The duties both consultants had when the swap was requested: [{ week, a, b }].
+function swapDuties_(swap) {
+  try { return JSON.parse(String(swap.OriginalDuties || '[]')); } catch (_) { return []; }
+}
+
+// True while the given rota rows still contain the exchanged duties.
+function swapInPlace_(swap, rows) {
+  const duties = swapDuties_(swap);
+  const has = (week, id, place) => rows.some(r => Number(r.WeekNo) === week && r.ConsultantID === id && r.AssignmentPlace === place);
+  return duties.length > 0 && duties.every(d => has(d.week, swap.ConsultantAID, d.b) && has(d.week, swap.ConsultantBID, d.a));
+}
+
+// Names the approved swaps that are in oldRows but no longer in newRows. The rota is
+// already saved when this runs, so a failure here must never undo it.
+function swapWarning_(periodId, oldRows, newRows) {
+  try {
+    const consultants = consultantMap_(), name = id => (consultants[id] || {}).Name || id;
+    const lost = readObjects_(SHEETS.SwapRequests).filter(x => x.VersionID && String(x.PeriodID) === String(periodId) &&
+      swapInPlace_(x, oldRows) && !swapInPlace_(x, newRows));
+    if (!lost.length) return '';
+    return 'The rota was saved, but it changed these approved swaps: ' + lost.map(x => name(x.ConsultantAID) + ' / ' + name(x.ConsultantBID) +
+      ' (Week ' + swapDuties_(x).map(d => d.week).join(' and ') + ')').join('; ') + '. They are now marked Overwritten. Request them again if they are still needed.';
+  } catch (err) {
+    return 'The rota was saved, but approved swaps could not be checked. Review them in Fairness > Swaps.';
+  }
 }
 
 function swapView_(swap, consultants, versions) {
@@ -5281,6 +5334,11 @@ function swapView_(swap, consultants, versions) {
   let status = swap.Status || 'Pending';
   // A swap draft that was deleted goes back to Pending; a published one shows as such.
   if (status === 'Drafted') status = !linked ? 'Pending' : (linked.Status === 'Draft' ? 'Drafted' : 'Published');
+  // Later leave approvals, edits, voids or restores can remove a published swap.
+  if (status === 'Published') {
+    const latest = getLatestVersion_();
+    if (!latest || (String(latest.PeriodID) === String(swap.PeriodID) && !swapInPlace_(swap, getVersionAssignments_(latest.VersionID)))) status = 'Overwritten';
+  }
   return Object.assign({}, swap, { Status: status,
     ConsultantAName: (consultants[swap.ConsultantAID] || {}).Name || swap.ConsultantAID,
     ConsultantBName: (consultants[swap.ConsultantBID] || {}).Name || swap.ConsultantBID });
@@ -5296,10 +5354,19 @@ function submitSwapRequest(data) {
     const input = data || {};
     const existing = readObjects_(SHEETS.SwapRequests);
     if (existing.filter(x => x.Status === 'Pending').length >= 30) throw new Error('Too many swap requests are waiting. Ask the administrator to review them first.');
+    // The note comes from a public form: a leading = + - @ would make Sheets run it as a formula.
     const swap = { SwapID: makeId_('SW'), ConsultantAID: String(input.ConsultantAID || ''), ConsultantBID: String(input.ConsultantBID || ''),
       PeriodID: latest.PeriodID, WeekA: Number(input.WeekA || 0), WeekB: Number(input.WeekB || 0) || '',
-      Status: 'Pending', Note: String(input.Note || '').slice(0, 300), SubmittedAt: now_(), DecidedAt: '', DecidedBy: '', VersionID: '' };
+      Status: 'Pending', Note: String(input.Note || '').replace(/^[\s=+\-@']+/, '').slice(0, 300), SubmittedAt: now_(), DecidedAt: '', DecidedBy: '', VersionID: '' };
     const plan = swapPlan_(swap);
+    const pair = x => [x.ConsultantAID, x.ConsultantBID].map(String).sort().join('|');
+    const weeksOf = x => [Number(x.WeekA), Number(x.WeekB)].filter(Boolean);
+    const consultants = consultantMap_(), versions = getRotaVersions_();
+    if (existing.some(x => String(x.PeriodID) === String(swap.PeriodID) && pair(x) === pair(swap) &&
+        weeksOf(x).some(w => weeksOf(swap).indexOf(w) !== -1) && ['Pending', 'Drafted'].indexOf(swapView_(x, consultants, versions).Status) !== -1))
+      throw new Error('A swap request for these consultants and this week is already waiting for the administrator.');
+    // Approval is refused later if these duties have changed in the meantime.
+    swap.OriginalDuties = JSON.stringify(plan.steps.map(s => ({ week: s.weekNo, a: s.aFrom, b: s.bFrom })));
     swap.TeamID = plan.a.TeamID;
     appendObject_(SHEETS.SwapRequests, swap);
     appendAudit_({ name: plan.a.Name, role: 'Consultant', teamId: plan.a.TeamID }, 'SWAP_SUBMITTED', 'SwapRequest', swap.SwapID, { weekA: swap.WeekA, weekB: swap.WeekB });
@@ -5347,6 +5414,22 @@ function previewSwap(adminToken, swapId) {
   });
 }
 
+// Warnings for the swap draft: those of the official rota (it is otherwise unchanged)
+// plus any consecutive inpatient weeks that the swap itself creates.
+function swapConflicts_(plan) {
+  const kept = readObjects_(SHEETS.ConflictLog).filter(c => c.VersionID === plan.latest.VersionID), teams = teamMap_();
+  const inpatient = (rows, id, week) => rows.some(r => r.ConsultantID === id && Number(r.WeekNo) === week &&
+    ['OPD', 'Off-duty', 'Reserve', 'Leave', 'Inactive'].indexOf(r.AssignmentPlace) === -1);
+  const before = getVersionAssignments_(plan.latest.VersionID), added = {};
+  plan.steps.forEach(s => [plan.a, plan.b].forEach(c => [s.weekNo, s.weekNo + 1].forEach(w => {
+    const run = rows => inpatient(rows, c.ConsultantID, w - 1) && inpatient(rows, c.ConsultantID, w);
+    if (!run(plan.rows) || run(before)) return;
+    const ctx = { weekNo: w, weekStart: addDays_(toDate_(plan.latest.StartDate), (w - 1) * 7), team: teams[s.rowA.TeamID] || { TeamID: s.rowA.TeamID } };
+    added[c.ConsultantID + '|' + w] = conflict_(ctx, 'Yellow', 'SWAP_CONSECUTIVE_INPATIENT', c.Name + ' is inpatient in consecutive Weeks ' + (w - 1) + ' and ' + w + ' because of a swap.');
+  })));
+  return kept.concat(Object.keys(added).map(k => added[k]));
+}
+
 function createSwapDraft(adminToken, swapId) {
   const session = requireAdminPin_(adminToken);
   setupDatabase();
@@ -5362,10 +5445,14 @@ function createSwapDraft(adminToken, swapId) {
       Reason: 'Swap: ' + plan.a.Name + ' / ' + plan.b.Name + ' in Week ' + plan.steps.map(s => s.weekNo).join(' and '), BasedOnVersionID: latest.VersionID });
     try {
       appendRows_(SHEETS.RotaAssignments, plan.rows.map(r => Object.assign({}, r, { VersionID: version.VersionID, PeriodID: latest.PeriodID })));
+      appendConflicts_(version.VersionID, swapConflicts_(plan));
       updateRow_(SHEETS.SwapRequests, 'SwapID', swapId, { Status: 'Drafted', VersionID: version.VersionID, DecidedAt: now_(), DecidedBy: session.name || '' });
     } catch (err) {
-      deleteRowsWhere_(SHEETS.RotaAssignments, r => r.VersionID === version.VersionID);
-      deleteRowsWhere_(SHEETS.RotaVersions, r => r.VersionID === version.VersionID);
+      let leftover = false;
+      [SHEETS.RotaAssignments, SHEETS.ConflictLog, SHEETS.RotaVersions].forEach(sheet => {
+        try { deleteRowsWhere_(sheet, r => r.VersionID === version.VersionID); } catch (_) { leftover = true; }
+      });
+      if (leftover) throw new Error('The swap was not approved, and clean-up was incomplete. Delete Draft ' + version.AmendmentNo + ' if it is listed. ' + ((err && err.message) || String(err)));
       throw err;
     }
     appendAudit_(session, 'SWAP_DRAFTED', 'SwapRequest', swapId, { versionId: version.VersionID });

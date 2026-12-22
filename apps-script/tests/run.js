@@ -359,6 +359,140 @@ test('Swap: past weeks, leave, sub-team restriction and missing sign-in are refu
   assert.strictEqual(api(env, 'installWeeklyBackup', []).ok, false);
 });
 
+function publishSwap(env, t, req) {
+  const sent = api(env, 'submitSwapRequest', [req]); assert.strictEqual(sent.ok, true, sent.error);
+  const swap = api(env, 'getSwapRequests', [t]).result.find(s => s.Status === 'Pending');
+  const made = api(env, 'createSwapDraft', [t, swap.SwapID]); assert.strictEqual(made.ok, true, made.error);
+  const done = api(env, 'publishDraftRota', [t, made.result.versionId]); assert.strictEqual(done.ok, true, done.error);
+  return { swapId: swap.SwapID, versionId: made.result.versionId, result: done.result };
+}
+const swapStatus = (env, t, id) => api(env, 'getSwapRequests', [t]).result.find(s => s.SwapID === id).Status;
+const weekISO = (env, weekNo) => env.iso_(env.addDays_(env.toDate_('2026-07-05'), (weekNo - 1) * 7));
+function approveLeaveIn(env, t, id, weekNo) {
+  const day = weekISO(env, weekNo), sent = api(env, 'submitLeaveRequest', [{ ConsultantID: id, StartDate: day, EndDate: day }]);
+  assert.strictEqual(sent.ok, true, sent.error);
+  const out = api(env, 'approveLeave', [t, sent.result.leave.LeaveID, '']); assert.strictEqual(out.ok, true, out.error);
+  return out.result;
+}
+
+test('Swap: a duplicate open request is refused, in either order', () => {
+  const { env, t } = signedIn(), req = findSwap(env, 40);
+  assert.strictEqual(api(env, 'submitSwapRequest', [req]).ok, true);
+  const flipped = { ConsultantAID: req.ConsultantBID, ConsultantBID: req.ConsultantAID, WeekA: 41, WeekB: 40 };
+  assert.match(api(env, 'submitSwapRequest', [req]).error, /already waiting/);
+  const rows = liveRows(env), place = id => rows.find(r => Number(r.WeekNo) === 41 && r.ConsultantID === id).AssignmentPlace;
+  if (place(req.ConsultantAID) !== place(req.ConsultantBID)) assert.ok(api(env, 'submitSwapRequest', [flipped]).error);
+  assert.match(api(env, 'submitSwapRequest', [Object.assign({}, flipped, { WeekA: 40, WeekB: '' })]).error, /already waiting/);
+  api(env, 'createSwapDraft', [t, api(env, 'getSwapRequests', [t]).result[0].SwapID]);
+  assert.match(api(env, 'submitSwapRequest', [req]).error, /already waiting/);
+});
+
+test('Swap: a request is refused at preview and approval once the duties have changed', () => {
+  const { env, t } = signedIn(), rows = liveRows(env).filter(r => Number(r.WeekNo) === 40);
+  const at = place => rows.find(r => r.AssignmentPlace === place).ConsultantID;
+  publishSwap(env, t, { ConsultantAID: at('TCU'), ConsultantBID: at('EMCU'), WeekA: 40 }); // changes both
+  const stale = findSwap(env, 40); // TCU <-> OPD
+  assert.strictEqual(api(env, 'submitSwapRequest', [stale]).ok, true);
+  const staleId = api(env, 'getSwapRequests', [t]).result.find(s => s.Status === 'Pending').SwapID;
+  const emcu = liveRows(env).filter(r => Number(r.WeekNo) === 40).find(r => r.AssignmentPlace === 'EMCU' && r.VersionID === env.getLatestVersion_().VersionID).ConsultantID;
+  assert.strictEqual(api(env, 'submitSwapRequest', [{ ConsultantAID: stale.ConsultantAID, ConsultantBID: emcu, WeekA: 40 }]).ok, true);
+  const other = api(env, 'getSwapRequests', [t]).result.find(s => s.Status === 'Pending' && s.SwapID !== staleId);
+  const made = api(env, 'createSwapDraft', [t, other.SwapID]); assert.strictEqual(made.ok, true, made.error);
+  assert.strictEqual(api(env, 'publishDraftRota', [t, made.result.versionId]).ok, true);
+  assert.match(api(env, 'previewSwap', [t, staleId]).error, /rota changed after/);
+  assert.match(api(env, 'createSwapDraft', [t, staleId]).error, /rota changed after/);
+});
+
+test('Swap: Off-duty rules match Manual Edit, and inactive consultants are refused', () => {
+  const { env, t } = signedIn();
+  const base = liveRows(env).filter(r => r.VersionID === 'V2');
+  const offIn = w => (base.find(r => Number(r.WeekNo) === w && r.AssignmentPlace === 'Off-duty') || {}).ConsultantID;
+  let gap = 0, fair = null;
+  for (let w = 28; w <= 50; w++) {
+    if (!offIn(w)) continue;
+    base.filter(r => Number(r.WeekNo) === w && r.AssignmentPlace === 'OPD').forEach(r => {
+      const req = { ConsultantAID: offIn(w), ConsultantBID: r.ConsultantID, WeekA: w };
+      const near = [w - 2, w - 1, w + 1, w + 2].some(x => offIn(x) === r.ConsultantID);
+      if (near) { gap++; assert.match(api(env, 'submitSwapRequest', [req]).error, /three weeks between/); }
+      else fair = req;
+    });
+  }
+  assert.ok(gap > 0, 'seed rota must contain a too-close case');
+  // First week back from leave, eligibility and inactivity, on a pair checked directly.
+  const person = { Name: 'X', ConsultantID: 'X', CanOffDuty: 'Yes' }, row = (w, p) => ({ ConsultantID: 'X', WeekNo: w, AssignmentPlace: p });
+  assert.throws(() => env.assertSwapOffDutyAllowed_([row(9, 'Leave'), row(10, 'Off-duty')], person, 10), /returns from leave/);
+  assert.throws(() => env.assertSwapOffDutyAllowed_([row(10, 'Off-duty')], Object.assign({}, person, { CanOffDuty: 'No' }), 10), /not eligible/);
+  env.assertSwapOffDutyAllowed_([row(7, 'Off-duty'), row(10, 'Off-duty'), row(13, 'Off-duty')], person, 10); // exactly three weeks is fine
+  if (fair) assert.strictEqual(api(env, 'submitSwapRequest', [fair]).ok, true);
+  const req = findSwap(env, 44);
+  env.updateRow_('Consultants', 'ConsultantID', req.ConsultantBID, { InactiveFrom: weekISO(env, 42) });
+  assert.match(api(env, 'submitSwapRequest', [req]).error, /not active/);
+  assert.ok(t);
+});
+
+test('Swap: a later leave approval names the swap it removed and marks it Overwritten', () => {
+  let lost = 0, kept = 0;
+  for (let week = 30; week <= 38; week += 2) ['A', 'B', 'C', 'D'].forEach(id => {
+    const { env, t } = signedIn(), req = findSwap(env, 40), done = publishSwap(env, t, req);
+    assert.strictEqual(done.result.swapWarning, '');
+    assert.strictEqual(swapStatus(env, t, done.swapId), 'Published');
+    const out = approveLeaveIn(env, t, id, week), latest = env.getLatestVersion_().VersionID;
+    const place = who => liveRows(env).find(r => r.VersionID === latest && Number(r.WeekNo) === 40 && r.ConsultantID === who).AssignmentPlace;
+    if (place(req.ConsultantAID) === 'OPD' && place(req.ConsultantBID) === 'TCU') {
+      kept++; assert.strictEqual(out.swapWarning, ''); assert.strictEqual(swapStatus(env, t, done.swapId), 'Published');
+    } else {
+      lost++; assert.match(out.swapWarning, /Week 40.*Overwritten/); assert.strictEqual(swapStatus(env, t, done.swapId), 'Overwritten');
+    }
+  });
+  assert.ok(lost > 0, 'at least one case must actually lose the swap');
+});
+test('Swap: leave after the swapped week leaves the swap alone, with no warning', () => {
+  const { env, t } = signedIn(), done = publishSwap(env, t, findSwap(env, 40));
+  assert.strictEqual(approveLeaveIn(env, t, 'A', 45).swapWarning, '');
+  assert.strictEqual(swapStatus(env, t, done.swapId), 'Published');
+});
+
+test('Swap: restoring the earlier version marks the swap Overwritten', () => {
+  const { env, t } = signedIn(), done = publishSwap(env, t, findSwap(env, 40));
+  const back = api(env, 'restoreRotaVersion', [t, 'V2', 'test']); assert.strictEqual(back.ok, true, back.error);
+  assert.strictEqual(swapStatus(env, t, done.swapId), 'Overwritten');
+});
+
+test('Swap: a draft whose week has started cannot be published', () => {
+  const { env, t } = signedIn(), before = placeMap(liveRows(env).filter(r => r.VersionID === 'V2'));
+  api(env, 'submitSwapRequest', [findSwap(env, 40)]);
+  const made = api(env, 'createSwapDraft', [t, api(env, 'getSwapRequests', [t]).result[0].SwapID]).result;
+  env.updateRow_('RotaVersions', 'VersionID', made.versionId, { EffectiveFrom: weekISO(env, 3) });
+  assert.match(api(env, 'publishDraftRota', [t, made.versionId]).error, /already started/);
+  assert.strictEqual(env.getLatestVersion_().VersionID, 'V2');
+  assert.deepStrictEqual(placeMap(liveRows(env).filter(r => r.VersionID === 'V2')), before);
+});
+
+test('Swap: existing rota warnings are carried to the swap version', () => {
+  const { env, t } = signedIn();
+  env.appendConflicts_('V2', [{ WeekNo: 33, WeekStart: weekISO(env, 33), TeamID: 'T1', Level: 'Red', Rule: 'TEST_RULE', Message: 'uncovered' }]);
+  const done = publishSwap(env, t, findSwap(env, 40));
+  assert.strictEqual(env.readObjects_('ConflictLog').filter(c => c.VersionID === done.versionId && c.Rule === 'TEST_RULE').length, 1);
+});
+
+test('Swap: a failed approval leaves no draft, and the request stays Pending', () => {
+  const { env, t } = signedIn();
+  api(env, 'submitSwapRequest', [findSwap(env, 40)]);
+  const id = api(env, 'getSwapRequests', [t]).result[0].SwapID, real = env.appendConflicts_;
+  env.appendConflicts_ = () => { throw new Error('Simulated failure'); };
+  assert.match(api(env, 'createSwapDraft', [t, id]).error, /Simulated failure/);
+  env.appendConflicts_ = real;
+  assert.ok(env.readObjects_('RotaVersions').every(v => v.Status !== 'Draft'));
+  assert.strictEqual(swapStatus(env, t, id), 'Pending');
+  assert.strictEqual(api(env, 'createSwapDraft', [t, id]).ok, true);
+});
+
+test('Swap: a public note can never start as a spreadsheet formula', () => {
+  const { env } = signedIn();
+  api(env, 'submitSwapRequest', [Object.assign(findSwap(env, 40), { Note: ' =+@-SUM(1) please' })]);
+  assert.strictEqual(env.readObjects_('SwapRequests')[0].Note, 'SUM(1) please');
+});
+
 test('Holidays: saved, sorted, validated', () => {
   const { env, t } = signedIn();
   assert.strictEqual(api(env, 'saveHolidays', [t, [{ name: 'National Day', date: '2027-09-23' }, { name: 'Founding', date: '2027-02-22' }]]).ok, true);

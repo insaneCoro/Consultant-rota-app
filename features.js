@@ -294,7 +294,7 @@ function swapsAdminHtml_() {
   const card = s => {
     const p = swapState.preview[s.SwapID];
     const weeks = 'Week ' + s.WeekA + (s.WeekB ? ' and Week ' + s.WeekB : '');
-    return `<div class="teamblock"><b>${esc(s.ConsultantAName)} ⇄ ${esc(s.ConsultantBName)}</b> ${statusPill(s.Status)}<div class="small muted">${esc(weeks)} · sent ${esc(s.SubmittedAt)}</div>${s.Note ? `<div class="small">${esc(s.Note)}</div>` : ''}
+    return `<div class="teamblock"><b>${esc(s.ConsultantAName)} ⇄ ${esc(s.ConsultantBName)}</b> ${statusPill(s.Status)}<div class="small muted">${esc(weeks)} · sent ${esc(s.SubmittedAt)}</div>${s.Note ? `<div class="small">${esc(s.Note)}</div>` : ''}${s.Status === 'Overwritten' ? '<div class="small dangerText">A later rota change removed this swap. Request it again if it is still needed.</div>' : ''}
       ${p ? `<div class="previewBox">${p.steps.map(x => `<div class="small"><b>Week ${x.weekNo}</b> · ${esc(x.a)}: ${esc(dutyLabel_(x.aFrom))} → ${esc(dutyLabel_(x.aTo))} · ${esc(x.b)}: ${esc(dutyLabel_(x.bFrom))} → ${esc(dutyLabel_(x.bTo))}</div>`).join('')}${p.counts.map(c => `<div class="small">${esc(c.name)}: inpatient weeks ${c.inpatientBefore} → ${c.inpatientAfter}, back-to-back ${c.backToBackBefore} → ${c.backToBackAfter}</div>`).join('')}</div>` : ''}
       ${s.Status === 'Pending' ? `<div class="btns"><button class="btn secondary" onclick="previewSwapReq('${esc(s.SwapID)}')">Preview effect</button><button class="btn ok" onclick="draftSwapReq('${esc(s.SwapID)}')">Approve as draft</button><button class="btn warn" onclick="rejectSwapReq('${esc(s.SwapID)}')">Reject</button></div>` : ''}</div>`;
   };

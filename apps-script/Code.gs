@@ -184,7 +184,6 @@ const API_WHITELIST_ = {
   saveTeam: saveTeam,
   saveSubTeamCoverageChoice: saveSubTeamCoverageChoice,
   saveConsultant: saveConsultant,
-  startNewRota: startNewRota,
   createDraftRota: createDraftRota,
   rearrangeTeamRota: rearrangeTeamRota,
   publishDraftRota: publishDraftRota,
@@ -570,11 +569,6 @@ function getRotaWeekList(adminPin) {
     list.push({ weekNo: i, period: `${nice_(ws)} – ${nice_(we)}`, periodExport: `${dateOnlyNice_(ws)} – ${dateOnlyNice_(we)}` });
   }
   return { meta: latest, weeks: list };
-}
-
-function getRotaWeekView(adminPin, weekNo) {
-  requireAdminPin_(adminPin);
-  return getRotaWeekView_(Number(weekNo || 0));
 }
 
 function getRotaWeekTeamView(adminPin, weekNo, teamId) {
@@ -1092,13 +1086,6 @@ function saveConsultant(adminPin, c) {
   } finally {
     lock.releaseLock();
   }
-}
-
-function startNewRota(adminPin, params) {
-  // Backward-compatible API name kept for old cached frontends.
-  // From v1.2 onward, direct generation creates a Draft only. The official rota
-  // changes only after admin reviews the draft and clicks Publish Draft.
-  return createDraftRota(adminPin, params);
 }
 
 // Admin-controlled future-only reshuffle of ONE team within the current official period.
@@ -1946,12 +1933,6 @@ function confirmInactivity(adminPin, data) {
     appendAudit_(session, 'CONSULTANT_INACTIVATED', 'Consultant', consultant.ConsultantID, { inactiveFrom: inactiveDate, amendmentId: result.version && result.version.VersionID, amendmentNo: result.version && result.version.AmendmentNo });
     return { ok: true, message: `${consultant.Name} marked inactive. ${result.message}`, version: result.version, conflicts: result.conflicts };
   } finally { lock.releaseLock(); }
-}
-
-function getRotaVersions(adminPin) {
-  requireAdminPin_(adminPin);
-  setupDatabase();
-  return getRotaVersions_();
 }
 
 function voidRotaVersion(adminToken, versionId, reason) {
@@ -3731,67 +3712,6 @@ function getLatestRotaView_() {
   return { meta: latest, weeks: weeks };
 }
 
-
-function getLatestRotaWindow_(windowWeeks) {
-  const latest = getLatestVersion_();
-  if (!latest) return { meta: null, weeks: [], viewMode: 'window' };
-  const totalWeeks = Number(latest.Weeks || 52);
-  const start = toDate_(latest.StartDate);
-  const todayIso = Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd');
-  const today = toDate_(todayIso);
-  let currentWeek = getWeekNoForDate_(start, today, totalWeeks);
-  let startWeek;
-  let summary;
-  if (currentWeek < 1) {
-    startWeek = 1;
-    summary = 'The rota has not started yet. Showing the first upcoming weeks.';
-  } else if (currentWeek > totalWeeks) {
-    startWeek = Math.max(1, totalWeeks - 3);
-    summary = 'This rota period has ended. Showing the final weeks.';
-  } else {
-    startWeek = currentWeek;
-    summary = 'Showing the current rota week and upcoming weeks. Use View Full 52-Week Rota for the complete rota.';
-  }
-  const endWeek = Math.min(totalWeeks, startWeek + Math.max(1, Number(windowWeeks || 8)) - 1);
-  const view = getLatestRotaViewForWeekRange_(latest, startWeek, endWeek);
-  view.viewMode = 'window';
-  view.window = { startWeek: startWeek, endWeek: endWeek, totalWeeks: totalWeeks, currentWeek: currentWeek };
-  view.summary = summary;
-  return view;
-}
-
-function getLatestRotaViewForWeekRange_(latest, startWeek, endWeek) {
-  if (!latest) return { meta: null, weeks: [] };
-  const rows = getVersionAssignments_(latest.VersionID).filter(r => Number(r.WeekNo) >= Number(startWeek) && Number(r.WeekNo) <= Number(endWeek));
-  const teams = teamMap_();
-  const consultants = consultantMap_();
-  const weekMap = {};
-  rows.forEach(r => {
-    const weekKey = String(r.WeekNo);
-    if (!weekMap[weekKey]) {
-      weekMap[weekKey] = { weekNo: Number(r.WeekNo), period: `${nice_(r.WeekStart)} – ${nice_(r.WeekEnd)}`, periodExport: `${dateOnlyNice_(r.WeekStart)} – ${dateOnlyNice_(r.WeekEnd)}`, teams: {} };
-    }
-    const team = teams[r.TeamID] || { TeamName: r.TeamID, ColorHex: '#0f172a' };
-    const teamName = team.TeamName;
-    if (!weekMap[weekKey].teams[r.TeamID]) {
-      weekMap[weekKey].teams[r.TeamID] = { teamId: r.TeamID, teamName: teamName, teamColor: normalizeHexColor_(team.ColorHex || '#0f172a'), subTeamNames: subTeamNamesForView_(team, r.WeekStart, [r]),
-        scheduledStandardFrom: (!isSubTeamActiveForWeek_(team, r.WeekStart) ? String(team.SubTeamUntil || '').slice(0,10) : ''), scheduledSubTeamsFrom: String(team.SubTeamResumeFrom || '').slice(0,10), weekStart: String(r.WeekStart || '').slice(0,10), Team: [], OPD: [], 'Off-duty': [], Reserve: [], Leave: [], Inactive: [] };
-    }
-    if (hidePublicInactiveAssignment_(r, consultants)) {
-      if (String(r.AssignmentPlace) !== 'Inactive') weekMap[weekKey].teams[r.TeamID].hasHiddenInactiveAssignments = true;
-      return;
-    }
-    const person = personFromAssignment_(r, consultants);
-    if (!weekMap[weekKey].teams[r.TeamID].subTeamNames.length) weekMap[weekKey].teams[r.TeamID].subTeamNames = subTeamNamesForView_(team, r.WeekStart, [r]);
-    weekMap[weekKey].teams[r.TeamID].subTeamNames.forEach(role => { if (!weekMap[weekKey].teams[r.TeamID][role]) weekMap[weekKey].teams[r.TeamID][role] = []; });
-    if (!weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace]) weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace] = [];
-    weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace].push(person);
-  });
-  const weeks = Object.values(weekMap)
-    .sort((a, b) => a.weekNo - b.weekNo)
-    .map(w => Object.assign({}, w, { teams: sortRotaTeamViews_(Object.values(w.teams)) }));
-  return { meta: latest, weeks: weeks };
-}
 
 function groupRowsForTeamPreview_(rows) {
   const consultants = consultantMap_();

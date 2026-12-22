@@ -41,7 +41,7 @@ function upgradeNotice_(version) {
 }
 
 // The whole period, loaded once per official version. Same public data as "View Full 52-Week Rota".
-// A copy stays on the device, so "My schedule" opens at once until the rota, a team or a consultant changes.
+// A copy stays on the device, so "My weeks" opens at once until the rota, a team or a consultant changes.
 const FULL_ROTA_KEY = 'rotaFull_v3_14';
 function fullRotaStamp_() {
   const pick = (list, keys) => (list || []).map(x => keys.map(k => String(x[k] == null ? '' : x[k])));
@@ -448,22 +448,27 @@ function thisWeek_() {
   return week ? { week: sanitizePublicRotaWeek_(week), meta: meta } : null;
 }
 // First thing on the page: who is on inpatient now, and what the chosen consultant is doing.
+const SHARE_ICON_ = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
+// The chosen consultant's duty in one week of the rota view, or ''.
+function myDutyIn_(week) {
+  const duty = myScheduleId && dutyList_({ meta: state.latestVersion, weeks: [week] }).find(d => d.id === myScheduleId);
+  return duty ? dutyLabel_(duty.place) : '';
+}
 function todayHtml_() {
   const now = thisWeek_(); if (!now) return '';
-  const start = rotaWeekStart_(now.meta, now.week.weekNo);
+  const start = rotaWeekStart_(now.meta, now.week.weekNo), teams = now.week.teams || [];
   let mine = '';
   if (myScheduleId) {
     const duties = mySchedule_(dutyList_(state.latestRota), myScheduleId, todaySaudiISO_());
     const current = duties.find(d => d.weekNo === Number(now.week.weekNo)), next = duties.find(d => d.weekNo > Number(now.week.weekNo) && isInpatient_(d.place));
-    if (current) mine = `<div class="todayMine"><b>${esc(myName_())}</b>: ${esc(dutyLabel_(current.place))} this week${next ? ` · next inpatient ${esc(shortDate_(next.weekStart))} (${esc(dutyLabel_(next.place))})` : ''}</div>`;
+    if (current) mine = `<div class="myDuty"><span>${esc(myName_())}, you are on</span><b>${esc(dutyLabel_(current.place))}</b>${next ? `<span>Next inpatient: ${esc(shortDate_(next.weekStart))}${next.place === 'Team' ? '' : ', ' + esc(next.place)}</span>` : ''}</div>`;
   }
-  return `<div class="card" id="todayCard"><h2>This week</h2><p class="sub">${esc(shortDate_(start))} – ${esc(shortDate_(addDaysISO_(start, 6)))} · on inpatient</p>${mine}
-    ${(now.week.teams || []).map(t => `<div class="todayTeam"><b>${esc(t.teamName)}</b><br>${inpatientPosts_(t).map(p => `${p === 'Team' ? '' : esc(p) + ': '}${(t[p] || []).length ? t[p].map(x => esc(x.name)).join(', ') : '<span class="pill bad">Uncovered</span>'}`).join(' · ')}</div>`).join('')}
-    <div class="btns"><button class="btn secondary" onclick="shareThisWeek()">Share this week</button></div></div>`;
+  return `<div class="card" id="todayCard"><div class="cardTop"><div><h2>This week</h2><p class="sub">${esc(shortDate_(start))} – ${esc(shortDate_(addDaysISO_(start, 6)))}</p></div><button class="iconBtn" onclick="shareThisWeek()" title="Share this week" aria-label="Share this week">${SHARE_ICON_}</button></div>${mine}
+    ${teams.map(t => compactTeam_(t, teams.length > 1)).join('')}</div>`;
 }
 function shareThisWeek() {
   const now = thisWeek_();
-  if (!now) { toast('The current week is not loaded. Press Refresh Current Weeks.'); return; }
+  if (!now) { toast('The current week is not loaded. Reload the app.'); return; }
   return shareText_(weekShareText_(now.week, now.meta) + (startupCacheUsed ? '\n\nFrom a saved copy. It may be out of date.' : ''));
 }
 function shareMySchedule() {
@@ -471,24 +476,26 @@ function shareMySchedule() {
   return shareText_(['My CTU rota · ' + myName_()].concat(entries.map(e => shortDate_(e.weekStart) + ': ' + dutyLabel_(e.place))).join('\n'));
 }
 async function chooseMySchedule(id) {
-  myScheduleId = id; safeLocalSet('rotaMyConsultant', id); myScheduleOpen = !!id;
-  if (id) await loadFullRota_();
-  renderRota();
+  myScheduleId = id; safeLocalSet('rotaMyConsultant', id);
+  await openMySchedule();
 }
-async function openMySchedule() { myScheduleOpen = true; await loadFullRota_(); renderRota(); }
+async function openMySchedule() {
+  myScheduleOpen = true;
+  try { if (myScheduleId) await loadFullRota_(); } finally { renderRota(); }
+}
+function closeMySchedule() { myScheduleOpen = false; renderRota(); }
+// The rota list has two sides: everyone, or only the chosen consultant's weeks.
+function rotaSwitchHtml_() {
+  return `<div class="seg"><button aria-pressed="${!myScheduleOpen}" onclick="closeMySchedule()">Everyone</button><button aria-pressed="${myScheduleOpen}" onclick="openMySchedule()">My weeks</button></div>`;
+}
 function myScheduleHtml_() {
-  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
-  if (!state.latestVersion || !people.length) return '';
-  const current = currentFullRota_();
-  let body = '';
-  if (myScheduleId && myScheduleOpen && current) {
-    const entries = myEntries_();
-    body = entries.length
-      ? `<div class="btns"><button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button><button class="btn secondary" onclick="shareMySchedule()">Share</button></div><div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div><p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>`
-      : '<p class="muted">No upcoming duties.</p>';
-  }
-  return `<div class="card" id="myScheduleCard"><h2>My schedule</h2><label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">—</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>
-    <div class="btns">${myScheduleId && !(myScheduleOpen && current) ? '<button class="btn" onclick="openMySchedule()">Show my weeks</button>' : ''}</div>${body}</div>`;
+  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive'), entries = myScheduleId && currentFullRota_() ? myEntries_() : null;
+  const picker = `<label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">Choose your name</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>`;
+  if (!myScheduleId) return picker + '<p class="small muted">This device remembers it, and shows your duty at the top.</p>';
+  if (!entries) return picker + '<p class="muted">Your weeks are not loaded.</p><div class="btns"><button class="btn secondary" onclick="openMySchedule()">Try again</button></div>';
+  if (!entries.length) return picker + '<p class="muted">No upcoming duties.</p>';
+  return `${picker}<div class="btns"><button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button><button class="btn secondary" onclick="shareMySchedule()">Share</button></div>
+    <div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div><p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>`;
 }
 
 // ---------- What changed for me ----------
@@ -533,7 +540,7 @@ function myChangesHtml_() {
   const duty = p => p ? dutyLabel_(p) : 'No duty', shown = myChanges.list.slice(0, 8), more = myChanges.list.length - shown.length;
   return `<div class="card" id="myChangesCard"><h2>Your rota changed</h2><p class="sub">${esc(myName_())} · since you last looked (now Amendment ${esc(myChanges.meta.AmendmentNo)})</p>
     ${shown.map(c => `<div class="myRow"><span>${esc(weekLabel_(myChanges.meta, c.weekNo))}</span><span>${esc(duty(c.from))} → <b>${esc(duty(c.to))}</b></span></div>`).join('')}
-    ${more > 0 ? `<p class="small muted">And ${more} more. Your full list is in My schedule.</p>` : ''}
+    ${more > 0 ? `<p class="small muted">And ${more} more. Your full list is under My weeks.</p>` : ''}
     <p class="small muted">If you saved the calendar file, download it again.</p><div class="btns"><button class="btn" onclick="dismissMyChanges()">Got it</button></div></div>`;
 }
 
@@ -731,8 +738,12 @@ function linkLabels_(root) {
   renderActiveTab = function () { if (currentTab === 'insights') renderInsights(); else baseActive(); renderDraftBanner(); };
   renderRota = function () {
     baseRota();
-    const first = qs('#tab-rota .card');
-    if (first) { first.insertAdjacentHTML('beforebegin', myChangesHtml_() + todayHtml_()); first.insertAdjacentHTML('beforebegin', myScheduleHtml_()); }
+    const listCard = qs('#rotaList');
+    if (listCard && state.latestVersion) {
+      listCard.insertAdjacentHTML('beforebegin', myChangesHtml_() + todayHtml_());
+      qs('#rotaList .listHead').outerHTML = rotaSwitchHtml_();
+      if (myScheduleOpen) { qs('#rotaBody').innerHTML = myScheduleHtml_(); if (qs('#rotaRange')) qs('#rotaRange').remove(); }
+    }
     if (currentTab === 'rota') checkMyChanges_();
   };
   renderLeave = function () {

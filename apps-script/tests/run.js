@@ -820,13 +820,13 @@ test('Public payload carries no consultant notes', () => {
 
 // ---- 3.13: the calculations behind the new screens (features.js) ----
 function featureFns() {
-  const ctx = { safeLocalGet: () => '', qs: () => null, window: {}, console };
+  const ctx = { esc: String, safeLocalGet: () => '', qs: () => null, window: {}, console };
   const noop = () => {};
   ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render', 'chip', 'renderAuditLog'].forEach(n => ctx[n] = noop);
   Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null, addEventListener: noop } });
   vm.createContext(ctx);
   const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
-  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_', 'niceDate_', 'niceRange_', 'gone_', 'todaySaudiISO_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
+  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_', 'niceDate_', 'niceRange_', 'gone_', 'todaySaudiISO_', 'daysText_', 'rotaJoin_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
   vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
   return ctx;
 }
@@ -1043,6 +1043,24 @@ test('Remove: finished weeks and the current one keep the name, coming weeks are
   assert.ok(now.filter(x => !early(x) && /,D$/.test(x)).every(x => /,Inactive,/.test(x)));
   const weeks = api(env, 'getLatestRotaView', []).result.weeks, name = env.readObjects_('Consultants').find(c => c.ConsultantID === 'D').Name, named = w => JSON.stringify(w.teams).includes(JSON.stringify(name));
   assert.deepStrictEqual(weeks.map(named), Array.from(new Set(was.map(x => x.slice(0, 10)))).sort().map(d => d < from));
+});
+
+test('Screens: the to-do list says when someone who left still has duties, unless a draft is waiting', () => {
+  const f = featureFns(), meta = { StartDate: '2027-01-03' }, info = { pendingLeave: 0, pendingSwaps: 0, backup: { lastBackupAt: 'x', weekly: true } };
+  const weeks = [1, 2, 3, 4].map(n => ({ weekNo: n, teams: [{ teamId: 'T', hasHiddenInactiveAssignments: n !== 4 }] })), left = f.leftDuties_(weeks, meta, '2027-01-12');
+  assert.deepStrictEqual(plain(left).map(x => x.weekNo), [2, 3], 'finished weeks do not count');
+  const item = plain(f.todoItems_(info, [], [], meta, '2027-01-12', left));
+  assert.strictEqual(item.length, 1); assert.match(item[0].text, /still has duties from Week 4/); assert.strictEqual(item[0].action, "openRearrange_('T',3)");
+  assert.ok(!plain(f.todoItems_(info, [{ Status: 'Draft' }], [], meta, '2027-01-12', left)).some(x => /left/.test(x.text)));
+});
+
+test('Screens: a new rota shows its dates and any gap or overlap with the current one', () => {
+  const f = featureFns(), j = (start, weeks, end) => plain(f.rotaJoin_(start, weeks, end));
+  assert.deepStrictEqual(j('2027-07-04', 52, '2027-07-03'), { text: '4 Jul 2027 – 1 Jul 2028. It starts right after the current rota.', ok: true });
+  assert.deepStrictEqual(j('2027-07-07', 52, '2027-07-03'), j('2027-07-04', 52, '2027-07-03'), 'any day of the week means its Sunday, as in the backend');
+  assert.match(j('2027-07-18', 52, '2027-07-03').text, /14 days between the two rotas would have no rota/);
+  assert.match(j('2027-06-27', 52, '2027-07-03').text, /ends on 3 Jul 2027. Publishing this one replaces/);
+  assert.strictEqual(j('', 52, '2027-07-03').text, ''); assert.strictEqual(j('2027-07-04', 52, '').ok, true);
 });
 
 test('Screens: someone leaves the lists on the date, not before', () => {

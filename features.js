@@ -29,7 +29,6 @@ function weekLabel_(meta, weekNo) {
   const start = rotaWeekStart_(meta, weekNo);
   return 'Week ' + weekNum_(weekNo, meta) + ' · ' + shortDate_(start) + ' – ' + shortDate_(addDaysISO_(start, 6));
 }
-function isUnknownFunction_(err) { return /unknown|not allowed|whitelist|not a (valid|known) function/i.test((err && err.message) || ''); }
 function backendAtLeast_(major, minor) {
   const m = String((state.app || {}).version || '').match(/^(\d+)\.(\d+)/);
   return !!m && (Number(m[1]) > major || (Number(m[1]) === major && Number(m[2]) >= minor));
@@ -687,12 +686,21 @@ async function subTeamGuard_(consultantId, patch) {
 
 // ---------- To-do card (main admin) ----------
 let todoState = { info: null, source: null };
-function todoItems_(info, versions, conflicts, meta, today) {
+// Coming weeks that still hold duties of someone who has left, for example after the draft that shares them out was deleted.
+function leftDuties_(weeks, meta, today) {
+  const out = [];
+  (weeks || []).forEach(w => { if (addDaysISO_(rotaWeekStart_(meta, w.weekNo), 6) >= today) (w.teams || []).forEach(t => { if (t.hasHiddenInactiveAssignments) out.push({ weekNo: Number(w.weekNo), teamId: String(t.teamId) }); }); });
+  return out;
+}
+function todoItems_(info, versions, conflicts, meta, today, left) {
   const items = [], n = (count, one, many) => count + ' ' + (count === 1 ? one : many);
   const drafts = (versions || []).filter(v => v.Status === 'Draft');
   if (info && info.pendingLeave) items.push({ text: n(info.pendingLeave, 'leave request is waiting', 'leave requests are waiting') + (info.pendingLeaveSoon ? ', ' + (info.pendingLeaveSoon === info.pendingLeave ? '' : info.pendingLeaveSoon + ' ') + 'starting within two weeks' : ''), label: 'Review', action: "showTab('requests')" });
   if (info && info.pendingSwaps) items.push({ text: n(info.pendingSwaps, 'swap request is waiting', 'swap requests are waiting'), label: 'Review', action: 'openSwaps()' });
   if (drafts.length) items.push({ text: n(drafts.length, 'draft is not published', 'drafts are not published'), label: 'Open', action: 'openDrafts()' });
+  // The current week has started, so sharing out begins with the next one.
+  const next = (left || []).find(x => rotaWeekStart_(meta, x.weekNo) > today) || (left || [])[0];
+  if (next && !drafts.length) items.push({ text: 'Someone who left still has duties from Week ' + weekNum_(next.weekNo, meta) + '. Share them out again', label: 'Rearrange', action: `openRearrange_('${esc(next.teamId)}',${next.weekNo})` });
   const open = meta ? (conflicts || []).filter(c => /UNCOVERED|NO_TEAM_COVER/.test(c.Rule || '') && addDaysISO_(rotaWeekStart_(meta, c.WeekNo), 6) >= today) : [];
   const weeks = Array.from(new Set(open.map(c => Number(c.WeekNo))));
   if (weeks.length) items.push({ text: 'Inpatient is not fully covered in Week ' + weeks.slice(0, 5).map(w => weekNum_(w, meta)).join(', ') + (weeks.length > 5 ? ' and ' + (weeks.length - 5) + ' more' : ''), label: 'Edit', action: "showTab('editor')" });
@@ -703,7 +711,7 @@ function todoItems_(info, versions, conflicts, meta, today) {
   return items;
 }
 function todoHtml_() {
-  const items = todoItems_(todoState.info, state.rotaVersions, state.latestConflicts, state.latestVersion, todaySaudiISO_());
+  const items = todoItems_(todoState.info, state.rotaVersions, state.latestConflicts, state.latestVersion, todaySaudiISO_(), todoState.left);
   const status = !backendHas314_() ? upgradeNotice_('3.14') : todoState.failed ? '<p class="muted">Requests and backups could not be checked.</p><div class="btns"><button class="btn secondary" onclick="loadTodo_()">Try again</button></div>'
     : !todoState.info ? '<p class="muted">Checking requests and backups…</p>' : items.length ? '' : '<p class="muted">Nothing is waiting for you.</p>';
   return `<div class="card" id="todoCard"><h2>To do</h2>${items.map(x => `<div class="todoRow"><span>${esc(x.text)}</span><button class="btn secondary" onclick="${x.action}">${esc(x.label)}</button></div>`).join('')}${status}</div>`;
@@ -711,6 +719,9 @@ function todoHtml_() {
 async function loadTodo_() {
   const mine = todoState = { info: null, source: state.rotaVersions, failed: false };
   try { mine.info = await callQuiet('getAdminTodo', adminToken); } catch (e) { mine.failed = true; }
+  if (isMainAdmin() && (state.consultants || []).some(c => c.InactiveFrom || gone_(c))) {
+    try { const rota = await loadFullRota_(true); if (rota) mine.left = leftDuties_(rota.weeks.map(sanitizePublicRotaWeek_), rota.meta, todaySaudiISO_()); } catch (e) { /* the affected weeks also say so on the rota */ }
+  }
   const el = qs('#todoCard');
   if (todoState === mine && el) el.outerHTML = todoHtml_();
   if (todoState === mine) paintBadge_();

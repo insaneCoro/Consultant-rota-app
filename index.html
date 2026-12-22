@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.15.4">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.4">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.4">
+  <link rel="manifest" href="manifest.webmanifest?v=3.15.5">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.5">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.5">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -319,7 +319,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.4" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.5" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -431,7 +431,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.15.4',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.15.5',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -705,7 +705,6 @@ function teamName(id){ const list = state.allTeams || state.teams || []; const t
 function activeTeams(){ return state.teams.filter(t=>t.Active==='Yes'); }
 function isMainAdmin(){ return !!(state.adminSession && state.adminSession.isMainAdmin); }
 function isTeamSubAdmin(){ return !!(state.adminSession && state.adminSession.role === 'TeamAdmin'); }
-function adminScopeText(){ const s=state.adminSession||{}; return s.isMainAdmin ? 'Main Admin · All teams' : `${s.name || 'Team Sub-admin'} · ${s.teamName || s.teamId || 'Assigned team'}`; }
 function allTeamOptions(currentTeamId='', includeBlank=false){ const list = (state.allTeams && state.allTeams.length ? state.allTeams : state.teams).filter(t=>t.Active==='Yes'); return (includeBlank?'<option value="">—</option>':'') + list.map(t=>`<option value="${esc(t.TeamID)}"${selAttr(t.TeamID,currentTeamId)}>${esc(t.TeamName)}</option>`).join(''); }
 // Left for good: off every list and name picker. The record stays, so finished weeks keep the name.
 function gone_(c){ const from=String(c.InactiveFrom||'').slice(0,10); return from?from<=todaySaudiISO_():String(c.CurrentStatus||'').trim().toLowerCase()==='inactive'; }
@@ -760,6 +759,21 @@ function appendManualNameToField(sel, targetId){
 function teamOptions(includeBlank=true){ return (includeBlank?'<option value="">—</option>':'') + activeTeams().map(t=>`<option value="${esc(t.TeamID)}">${esc(t.TeamName)}</option>`).join(''); }
 
 function rotaTeamOptions(){ return '<option value="ALL">All active teams</option>' + activeTeams().map(t=>`<option value="${esc(t.TeamID)}">${esc(t.TeamName)} only</option>`).join(''); }
+// A new rota starts the day after the current one ends. One team's draft starts inside the current rota.
+function newRotaStart_(oneTeam){
+  const end=String((state.latestVersion||{}).EndDate||'').slice(0,10), after=end?addDaysISO_(end,1):'';
+  return !oneTeam && after>todaySaudiISO_() ? after : nextSundayDateISO_();
+}
+function fillRotaStart_(){ qs('#rotaStart').value=newRotaStart_(selectedRotaTeamId()!=='ALL'); renderManualGrid(); }
+// The dates of the rota about to be made, and whether it joins the current one.
+function rotaJoin_(start,weeks,currentEnd){
+  if(!start || !(weeks>0)) return {text:'',ok:true};
+  const sunday=addDaysISO_(start,-new Date(start+'T12:00:00Z').getUTCDay()), range=niceRange_(sunday,addDaysISO_(sunday,weeks*7-1))+'. ', end=String(currentEnd||'').slice(0,10);
+  if(!end) return {text:range,ok:true};
+  const gap=Math.round((Date.parse(sunday)-Date.parse(end))/86400000)-1;
+  if(!gap) return {text:range+'It starts right after the current rota.',ok:true};
+  return {ok:false,text:range+(gap>0?daysText_(gap)+' between the two rotas would have no rota.':'The current rota ends on '+niceDate_(end)+'. Publishing this one replaces its last weeks.')};
+}
 function selectedRotaTeamId(){ const el=qs('#rotaTeam'); return el ? el.value : 'ALL'; }
 function teamsForRotaGeneration(){ const id=selectedRotaTeamId(); return id==='ALL' ? activeTeams() : activeTeams().filter(t=>t.TeamID===id); }
 function rotaManualStartWeek(){
@@ -1380,7 +1394,7 @@ const ADMIN_PAGES_={
       <div><div><label>From week</label><select id="rearrangeWeek" onchange="updateRearrangeDateFromWeek_()">${rearrangeWeekOptions_()}</select></div><div><label>Or from a date</label><input type="date" id="rearrangeDate" onchange="updateRearrangeWeekFromDate_()"></div></div>
       <div id="rearrangeNotice" class="viewNotice">Earlier weeks and other teams stay as they are.</div>
       <div class="btns"><button class="btn" onclick="rearrangeRotaFromWeek()">Create draft</button></div></div>
-    <div class="card"><h2>New rota</h2><p class="sub">All teams starts a new rota period. One team makes a draft inside the current rota.</p><label>Team</label><select id="rotaTeam" onchange="renderManualGrid()">${rotaTeamOptions()}</select><label>Name of the new period <span class="muted">(for all teams)</span></label><input id="rotaPeriodName" placeholder="CTU ROTA 2027–2028"><div class="dateRow"><div><label>Start date</label><input type="date" id="rotaStart" onchange="renderManualGrid()"></div><div><label>Weeks</label><input type="number" id="rotaWeeks" value="52" min="1" max="104"></div></div><p class="small muted">For one team, the current rota's end date is used.</p><label>Weeks you fill in yourself</label><select id="manualWeeks" onchange="renderManualGrid()"><option value="0">None, all automatic</option><option value="2">First 2 weeks</option><option value="3">First 3 weeks</option><option value="4">First 4 weeks</option></select><div id="manualGrid" class="previewBox"></div><div class="btns"><button class="btn" onclick="generateRota()">Create draft</button></div><p class="small muted">There can be one draft at a time. Publishing a new period puts the old one in the archive.</p></div>`,
+    <div class="card"><h2>New rota</h2><p class="sub">All teams starts a new rota period. One team makes a draft inside the current rota.</p><label>Team</label><select id="rotaTeam" onchange="fillRotaStart_()">${rotaTeamOptions()}</select><label>Name of the new period <span class="muted">(for all teams)</span></label><input id="rotaPeriodName" placeholder="Optional"><div class="dateRow"><div><label>Start date</label><input type="date" id="rotaStart" value="${esc(newRotaStart_())}" onchange="renderManualGrid()"></div><div><label>Weeks</label><input type="number" id="rotaWeeks" value="52" min="1" max="104" onchange="renderManualGrid()"></div></div><p class="small" id="rotaJoin"></p><label>Weeks you fill in yourself</label><select id="manualWeeks" onchange="renderManualGrid()"><option value="0">None, all automatic</option><option value="2">First 2 weeks</option><option value="3">First 3 weeks</option><option value="4">First 4 weeks</option></select><div id="manualGrid" class="previewBox"></div><div class="btns"><button class="btn" onclick="generateRota()">Create draft</button></div><p class="small muted">Make and publish it in the last week of the current rota. Leave or a swap approved after the draft is made means making the draft again.</p></div>`,
   versions:()=>`<div class="card"><h2>Drafts and versions</h2>${renderVersionsList()}</div>${renderAssignmentStoragePanel()}`,
   warnings:()=>renderLatestConflicts(),
   history:()=>`<div class="card"><div class="cardTop"><h2>History</h2><button class="iconBtn" onclick="loadAuditLog(true)" aria-label="Refresh history" title="Refresh">${REFRESH_ICON}</button></div><div id="auditLogPanel">${renderAuditLog()}</div></div>`
@@ -1500,7 +1514,8 @@ async function restoreVersion(id){
   const r=await adminCall('restoreRotaVersion',id,reason); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
 }
 async function deleteDraftVersion(id){
-  if(!(await confirmModal('Permanently delete this draft rota? This only works for draft versions.'))) return;
+  const draft=(state.rotaVersions||[]).find(v=>v.VersionID===id)||{}, leaving=/inactive from/i.test(draft.Reason||'');
+  if(!(await confirmModal(leaving?'Delete this draft? The person stays removed, and nobody covers their coming weeks until you make a new draft with Rearrange.':'Permanently delete this draft rota? This only works for draft versions.','Delete'))) return;
   const r=await adminCall('deleteDraftRota',id); toast(r.message); await refreshAdminState({auditChanged:true});
 }
 async function exportSpecificInfo(id){
@@ -1787,6 +1802,8 @@ async function saveConsultantSettings(id){
 
 function renderManualGrid(){
   const el=qs('#manualGrid'); if(!el) return;
+  const join=selectedRotaTeamId()==='ALL'?rotaJoin_(qs('#rotaStart').value,Number(qs('#rotaWeeks').value),(state.latestVersion||{}).EndDate):{ok:true,text:"One team's draft runs to the end of the current rota."};
+  qs('#rotaJoin').textContent=join.text; qs('#rotaJoin').className='small '+(join.ok?'muted':'dangerText');
   const count=Number(qs('#manualWeeks') ? qs('#manualWeeks').value : 0);
   const teams = teamsForRotaGeneration();
   const startWeek = rotaManualStartWeek();
@@ -1828,7 +1845,7 @@ async function generateRota(){
   const data={teamId:selectedRotaTeamId(),periodName:(qs('#rotaPeriodName')&&qs('#rotaPeriodName').value||'').trim(),startDate:qs('#rotaStart').value,weeks:Number(qs('#rotaWeeks').value || 52),manualSeedWeeks:Number(qs('#manualWeeks').value || 0),manualAssignments:collectManualAssignments()};
   if(!data.startDate){ toast('Choose a start date.'); return; }
   const oneTeam = data.teamId && data.teamId !== 'ALL';
-  const msg = oneTeam ? 'Create a Draft amendment for this team inside the current active rota period? Other teams will be copied unchanged. Users will still see the current official amendment until you publish.' : 'Create a separate new rota period as Draft? The current active period will remain live and will only be archived if you later publish this draft.';
+  const msg = oneTeam ? 'Create a Draft amendment for this team inside the current active rota period? Other teams will be copied unchanged. Users will still see the current official amendment until you publish.' : 'Make a draft for '+rotaJoin_(data.startDate,data.weeks,(state.latestVersion||{}).EndDate).text+' The current rota stays live until you publish the draft.';
   const ok=await confirmModal(msg, 'Create Draft'); if(!ok) return;
   const r=await adminCall('createDraftRota',data); toast(r.message); await refreshAdminState({auditChanged:true});
 }
@@ -2076,6 +2093,9 @@ function editorFirstWeek_(list){
 async function openRearrangeFromManual_(){
   const week=Number(qs('#editorWeekSelect')?.value||editorWeekNo||0);
   const team=String(qs('#editorTeamSelect')?.value||editorTeamId||'');
+  await openRearrange_(team,week);
+}
+async function openRearrange_(team,week){
   await openAdminPage('build');
   const teamControl=qs('#rearrangeTeam'), weekControl=qs('#rearrangeWeek');
   if(!teamControl){toast('Load the Admin page first.');return;}
@@ -2261,6 +2281,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.15.4" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.15.5" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

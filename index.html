@@ -207,6 +207,27 @@
     .syncDot{width:7px;height:7px;border-radius:50%;background:var(--gold);animation:syncPulse 1s ease-in-out infinite alternate}
     @keyframes syncPulse{to{opacity:.25}}
 
+  .compactTable{width:100%;border-collapse:collapse;font-size:12px}
+    .compactTable th,.compactTable td{padding:8px 6px;text-align:center;border-bottom:1px solid var(--line)}
+    .compactTable th:first-child,.compactTable td:first-child{text-align:left;position:sticky;left:0;background:#fff}
+    .compactWrap{overflow-x:auto;margin-top:10px}
+    @media(max-width:899px){nav button{flex:1 1 0;min-width:0;padding-left:0;padding-right:0}nav button .navLabel{white-space:normal;line-height:1.1;text-align:center;font-size:9px}}
+    .errorBox{position:fixed;left:12px;right:12px;bottom:84px;max-width:560px;margin:0 auto;background:#fff;border:2px solid var(--bad);border-radius:var(--radius-md);box-shadow:var(--shadow-pop);padding:14px;z-index:70}
+    .errorBox p{margin:0 0 10px;font-size:14px;line-height:1.45}
+    .draftBanner{background:var(--warn-bg);border:1px solid var(--warn);border-radius:var(--radius-md);padding:12px;margin-bottom:12px;display:grid;gap:10px}
+    .draftRow .btns{margin-top:8px}
+    .modalScroll{max-height:50vh;overflow:auto}
+    .leaveMap{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
+    .mapCell{border:2px solid transparent;border-radius:10px;padding:6px 2px;font-family:inherit;display:flex;flex-direction:column;align-items:center;cursor:pointer}
+    .mapCell b{font-size:16px}.mapCell span{font-size:10px}
+    .mapCell.green{background:var(--ok-bg);color:#0b5c39}
+    .mapCell.amber{background:var(--warn-bg);color:#8a5a08}
+    .mapCell.red{background:var(--bad-bg);color:#8c1e18}
+    .mapCell.critical{background:#8c1e18;color:#fff}
+    .mapCell.pending{border-style:dashed;border-color:#334155}
+    .myList{margin-top:10px;max-height:320px;overflow:auto}
+    .myRow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+    .shareText{width:100%;box-sizing:border-box;font-family:inherit;font-size:13px}
   </style>
 </head>
 <body>
@@ -229,16 +250,19 @@
       <button data-tab="leave"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22l-4-9-9-4 20-7z"/></svg><span class="navLabel">Request Leave</span></button>
       <button data-tab="requests" class="admin-only hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span class="navLabel">Leave Approval</span></button>
       <button data-tab="editor" class="admin-only hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg><span class="navLabel">Manual Edit</span></button>
+      <button data-tab="insights" class="admin-only hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span class="navLabel">Fairness</span></button>
       <button data-tab="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z"/></svg><span class="navLabel">Admin Login</span></button>
       <button data-tab="settings" class="admin-only hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09A1.65 1.65 0 0015.4 4.6a1.65 1.65 0 001.82.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span class="navLabel">Setup</span></button>
     </nav>
     <main id="app">
+    <div id="draftBanner" class="draftBanner hide"></div>
     <section id="tab-rota" class="grid"></section>
     <section id="tab-leave" class="grid hide"></section>
     <section id="tab-admin" class="grid hide"></section>
     <section id="tab-requests" class="grid hide"></section>
     <section id="tab-editor" class="grid hide"></section>
     <section id="tab-settings" class="grid hide"></section>
+    <section id="tab-insights" class="grid hide"></section>
     </main>
   </div>
   <div id="toast" class="toast"></div>
@@ -263,7 +287,7 @@ function safeSessionRemove(key){ try { if(window.sessionStorage) sessionStorage.
 function safeLocalGet(key){ try { return window.localStorage ? (localStorage.getItem(key) || '') : ''; } catch(e){ return ''; } }
 function safeLocalSet(key,value){ try { if(window.localStorage) localStorage.setItem(key,value); } catch(e){} }
 function safeLocalRemove(key){ try { if(window.localStorage) localStorage.removeItem(key); } catch(e){} }
-const STARTUP_CACHE_KEY = 'rotaStartupPayload_v3_10_rc21';
+const STARTUP_CACHE_KEY = 'rotaStartupPayload_v3_13';
 const ROTA_FILTER_CACHE_KEY = 'rotaTeamFilter_v2_5';
 rotaTeamFilter = safeLocalGet(ROTA_FILTER_CACHE_KEY) || 'AUTO';
 let startupRefreshing = false;
@@ -323,7 +347,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.11.0',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.13.0',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -418,7 +442,8 @@ function requestApi(fn, args, options={}){
   const readOnly=new Set(['getStartupPayload','getBootstrap','getLatestRotaWindow',
     'getLatestRotaView','getAdminData','getAdminSession','getAdminLeaveData','getRotaWeekList',
     'getRotaWeekTeamView','getLeaveRequestsForConsultant','getAuditLog',
-    'getAssignmentStorageSummary','previewLeaveWhatIf']);
+    'getAssignmentStorageSummary','previewLeaveWhatIf',
+    'getDraftComparison','getSwapRequests','previewSwap','getHolidays','getBackupStatus']);
   const safeRetry=readOnly.has(fn);
   const startedAt=Date.now();
   let attempts=0, succeeded=false;
@@ -458,7 +483,7 @@ function requestApi(fn, args, options={}){
   return perform(0).catch(err=>{
     let message=err&&err.name==='AbortError'?'The server took too long. Your action may still be processing; check the rota before trying again.':(err.message||String(err));
     if(!navigator.onLine)message='You appear to be offline. Reconnect and try again.';
-    if(showToast)toast(message);
+    if(showToast){ if(typeof showError==='function')showError(message); else toast(message); }
     throw new Error(message);
   }).finally(()=>{
     recordApiTiming_(fn,Date.now()-startedAt,succeeded,attempts);
@@ -669,17 +694,18 @@ function rotaManualStartWeek(){
 
 qsa('nav button').forEach(btn=>btn.addEventListener('click',()=>showTab(btn.dataset.tab)));
 async function showTab(tab){
-  if((tab==='settings' || tab==='requests' || tab==='editor') && !adminUnlocked){ tab='admin'; }
+  if((tab==='settings' || tab==='requests' || tab==='editor' || tab==='insights') && !adminUnlocked){ tab='admin'; }
   currentTab=tab; refreshNav(); qsa('nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab)); qsa('main section').forEach(s=>s.classList.add('hide')); qs(`#tab-${tab}`).classList.remove('hide'); render();
-  if(['admin','settings','editor'].includes(tab)) await ensureAdminDataLoaded();
+  if(['admin','settings','editor','insights'].includes(tab)) await ensureAdminDataLoaded();
   if(tab==='requests') await ensureLeaveApprovalDataLoaded();
-  if((tab==='settings' || tab==='editor') && adminUnlocked && !isMainAdmin()){
+  if((tab==='settings' || tab==='editor' || tab==='insights') && adminUnlocked && !isMainAdmin()){
     toast('This section is for the main admin only.');
     currentTab='admin'; refreshNav(); qsa('nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab==='admin')); qsa('main section').forEach(sec=>sec.classList.add('hide')); qs('#tab-admin').classList.remove('hide'); renderAdmin();
     return;
   }
   if(tab==='rota') await ensureLatestRotaLoaded(false);
   if(tab==='editor') await ensureEditorWeekListLoaded();
+  if(tab==='insights') await openInsights(insightsSection);
 }
 
 function updateVersionLine(){
@@ -758,7 +784,9 @@ function applyStartupPayload_(payload){
   state.app=data.app||state.app||{};
   state.serverTime=data.serverTime||'';
   state.teams=Array.isArray(data.teams)?data.teams:[];
-  state.consultants=Array.isArray(data.consultants)?data.consultants:[];
+  // The public list omits admin notes; never let it replace the main admin's full records.
+  const keepAdminList=adminUnlocked&&adminDataLoaded&&isMainAdmin();
+  if(!keepAdminList) state.consultants=Array.isArray(data.consultants)?data.consultants:[];
   state.latestVersion=data.latestVersion||null;
   state.latestRota=data.latestRota||{meta:null,weeks:[],viewMode:'window'};
   state.latestRota.notLoaded=false;
@@ -1240,7 +1268,7 @@ function renderLatestConflicts(){
 
 
 function renderAdminUsersPanel(){
-  return `<div class="card"><h2>Create Team Sub-admin</h2><p class="sub">Each account needs a unique username. A team sub-admin can approve/reject leave only for the assigned team.</p><div class="row"><div><label>Name</label><input id="adminUserName" placeholder="Dr. Name"></div><div><label>Username</label><input id="adminUserUsername" autocomplete="off" placeholder="Example: ctu_admin"></div></div><div class="row"><div><label>Assigned team</label><select id="adminUserTeam">${allTeamOptions('', true)}</select></div><div><label>PIN</label><input id="adminUserPin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="4 to 8 digits"></div></div><div class="row"><div><label>Active</label><select id="adminUserActive"><option>Yes</option><option>No</option></select></div><div><label>Notes</label><input id="adminUserNotes" placeholder="Optional"></div></div><div class="btns"><button class="btn" onclick="addAdminUser()">Add Sub-admin</button></div>${renderAdminUsersList()}</div>`;
+  return `<div class="card"><h2>Create Team Sub-admin</h2><p class="sub">Each account needs a unique username. A team sub-admin can approve/reject leave only for the assigned team.</p><div class="row"><div><label>Name</label><input id="adminUserName" placeholder="Dr. Name"></div><div><label>Username</label><input id="adminUserUsername" autocomplete="off" placeholder="Example: ctu_admin"></div></div><div class="row"><div><label>Assigned team</label><select id="adminUserTeam">${allTeamOptions('', true)}</select></div><div><label>PIN</label><input id="adminUserPin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="6 to 8 digits"></div></div><div class="row"><div><label>Active</label><select id="adminUserActive"><option>Yes</option><option>No</option></select></div><div><label>Notes</label><input id="adminUserNotes" placeholder="Optional"></div></div><div class="btns"><button class="btn" onclick="addAdminUser()">Add Sub-admin</button></div>${renderAdminUsersList()}</div>`;
 }
 function renderAdminUsersList(){
   const users=state.adminUsers||[];
@@ -1299,7 +1327,7 @@ function renderVersionsList(){
     const canRestore = v.Status === 'Archived';
     const canVoid = v.Status !== 'Voided' && v.Status !== 'Draft';
     const canDeleteDraft = v.Status === 'Draft';
-    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(v.Reason || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
+    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(v.Reason || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn secondary" onclick="compareDraft('${esc(v.VersionID)}')">See changes</button>`:''}${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
   }).join('')}</table></div>`;
 }
 async function publishDraftVersion(id){
@@ -1972,11 +2000,11 @@ async function publishManualEdit(){
 function renderSettings(){
   if(!adminUnlocked){ qs('#tab-settings').innerHTML = ''; return; }
   if(!isMainAdmin()){ qs('#tab-settings').innerHTML = '<div class="card"><h2>Setup</h2><p class="sub">Setup is limited to the main admin.</p></div>'; return; }
-  qs('#tab-settings').innerHTML = `<div class="card"><h2>Setup</h2><p class="sub">Admin-only maintenance. Use repair only after installing an updated version or if a column/sheet is missing. It does not erase existing rota data.</p><div class="btns"><button class="btn secondary" onclick="setup()">Safe Repair / Add Missing Columns</button><button class="btn secondary" onclick="load()">Refresh</button></div></div><div class="card"><h2>My Admin Login</h2><p class="sub">Signed in as <b>${esc((state.adminSession||{}).username||'admin')}</b>. Changing the PIN signs out existing sessions.</p><label>New admin PIN</label><input id="newAdminPin" type="password" inputmode="numeric" placeholder="4 to 8 digits"><div class="btns"><button class="btn warn" onclick="changeAdminPin()">Change Admin PIN</button></div></div><div class="card"><h2>Current Rules</h2><ul><li>Weekly rota runs Sunday to Saturday.</li><li>Standard teams cover one inpatient consultant; with four available consultants, the target is one inpatient, two OPD and one Off-duty whenever Off-duty eligibility and cooldown permit it. Sub-team parent teams cover both configured inpatient services independently, with a scheduled deactivation and optional subsequent reactivation Sunday.</li><li>For sub-team teams: cover both inpatient sub-teams first, use multi-week fairness to decide if Off-duty should be assigned or skipped, then assign every remaining available consultant to OPD. Approved leave reduces OPD staffing but does not automatically cancel OPD; coverage shortages are flagged as critical.</li><li>OPD is flexible and can be covered by 1–9 consultants per team whenever staffing allows.</li><li>Off-duty is optional. A consultant needs at least a three-week gap between Off-duty weeks (for example, Week 1 then Week 4 or later); Off-duty → inpatient → Off-duty is not permitted.</li><li>When a consultant is eligible for Off-duty, the engine protects the normal three-week Off-duty interval and does not bring the same consultant back to Off-duty too early.</li><li>Off-duty is optional and may also be skipped with eligible consultants if that improves inpatient/Off-duty sequencing; any extra available consultants remain in OPD.</li><li>Sub-team workload fairness is based on each consultant's eligible weeks, not the total weeks in the rota. A new consultant or a returning consultant is not forced to catch up on missed historical shifts.</li><li>Rolling inpatient fairness also checks the last eight eligible rota weeks, preventing a consultant from repeatedly carrying the inpatient workload despite acceptable annual totals. Consultants who cannot take Off-duty have a modestly lower inpatient target when staffing allows; four-person teams with two weekly inpatient posts still require an average 50% inpatient share each if consecutive weeks are avoided.</li><li>When returning from approved leave, a regular consultant is prioritized for inpatient service rather than Off-duty. This is an automatic scheduling preference, not a restriction on administrator-selected manual coverage.</li><li>Staffing changes create a selected-team Draft amendment from the next unstarted week; it must be reviewed and explicitly published. Leave approvals retain their existing automatic amendment workflow.</li><li>Sub-team inpatient assignments (either service) avoid consecutive inpatient weeks and minimize inpatient returns after only one OPD week whenever feasible. If staffing or an explicit manual selection makes a repeat unavoidable, a warning is recorded.</li><li>Users can check whether their leave dates overlap with another leave request in the same team; this does not simulate the rota.</li><li>Leave only changes rota after admin approval.</li><li>Inactivity and other staffing changes create a reviewable draft from the next unstarted week; official assignments change only when Main Admin publishes that draft.</li><li>Team and consultant colors are chosen by admin and carried into the mobile rota and Word export.</li><li>Manual Edit can publish a corrected week, then recalculate subsequent weeks. Same-team selected consultants influence future rotation; external typed cover names are display-only.</li><li>Consultant-specific sub-team restrictions apply during automatic and manual inpatient assignments. Off-duty equity accounts for historical eligibility, and Can Off-duty is enforced for every consultant.</li><li>Wrong official versions should be voided/restored, not hard-deleted.</li><li>Admin Login is required before Setup, Leave Approval, and Manual Edit appear.</li><li>Admin pages and admin server actions require a valid temporary session token created by username + PIN sign-in. The PIN is not stored in the browser after login.</li><li>The live RotaAssignments sheet keeps the current official amendment and active drafts. Archived amendments are stored separately by rota period to control long-term sheet size.</li><li>Team sub-admins can approve/reject leave for their assigned team only; all other admin tools remain main-admin only.</li></ul></div>`;
+  qs('#tab-settings').innerHTML = `<div class="card"><h2>Setup</h2><p class="sub">Admin-only maintenance. Use repair only after installing an updated version or if a column/sheet is missing. It does not erase existing rota data.</p><div class="btns"><button class="btn secondary" onclick="setup()">Safe Repair / Add Missing Columns</button><button class="btn secondary" onclick="load()">Refresh</button></div></div><div class="card"><h2>My Admin Login</h2><p class="sub">Signed in as <b>${esc((state.adminSession||{}).username||'admin')}</b>. Changing the PIN signs out existing sessions.</p><label>New admin PIN</label><input id="newAdminPin" type="password" inputmode="numeric" placeholder="6 to 8 digits"><div class="btns"><button class="btn warn" onclick="changeAdminPin()">Change Admin PIN</button></div></div><div class="card"><h2>Current Rules</h2><ul><li>Weekly rota runs Sunday to Saturday.</li><li>Standard teams cover one inpatient consultant; with four available consultants, the target is one inpatient, two OPD and one Off-duty whenever Off-duty eligibility and cooldown permit it. Sub-team parent teams cover both configured inpatient services independently, with a scheduled deactivation and optional subsequent reactivation Sunday.</li><li>For sub-team teams: cover both inpatient sub-teams first, use multi-week fairness to decide if Off-duty should be assigned or skipped, then assign every remaining available consultant to OPD. Approved leave reduces OPD staffing but does not automatically cancel OPD; coverage shortages are flagged as critical.</li><li>OPD is flexible and can be covered by 1–9 consultants per team whenever staffing allows.</li><li>Off-duty is optional. A consultant needs at least a three-week gap between Off-duty weeks (for example, Week 1 then Week 4 or later); Off-duty → inpatient → Off-duty is not permitted.</li><li>When a consultant is eligible for Off-duty, the engine protects the normal three-week Off-duty interval and does not bring the same consultant back to Off-duty too early.</li><li>Off-duty is optional and may also be skipped with eligible consultants if that improves inpatient/Off-duty sequencing; any extra available consultants remain in OPD.</li><li>Sub-team workload fairness is based on each consultant's eligible weeks, not the total weeks in the rota. A new consultant or a returning consultant is not forced to catch up on missed historical shifts.</li><li>Rolling inpatient fairness also checks the last eight eligible rota weeks, preventing a consultant from repeatedly carrying the inpatient workload despite acceptable annual totals. Consultants who cannot take Off-duty have a modestly lower inpatient target when staffing allows; four-person teams with two weekly inpatient posts still require an average 50% inpatient share each if consecutive weeks are avoided.</li><li>When returning from approved leave, a regular consultant is prioritized for inpatient service rather than Off-duty. This is an automatic scheduling preference, not a restriction on administrator-selected manual coverage.</li><li>Staffing changes create a selected-team Draft amendment from the next unstarted week; it must be reviewed and explicitly published. Leave approvals retain their existing automatic amendment workflow.</li><li>Sub-team inpatient assignments (either service) avoid consecutive inpatient weeks and minimize inpatient returns after only one OPD week whenever feasible. If staffing or an explicit manual selection makes a repeat unavoidable, a warning is recorded.</li><li>Users can check whether their leave dates overlap with another leave request in the same team; this does not simulate the rota.</li><li>Leave only changes rota after admin approval.</li><li>Inactivity and other staffing changes create a reviewable draft from the next unstarted week; official assignments change only when Main Admin publishes that draft.</li><li>Team and consultant colors are chosen by admin and carried into the mobile rota and Word export.</li><li>Manual Edit can publish a corrected week, then recalculate subsequent weeks. Same-team selected consultants influence future rotation; external typed cover names are display-only.</li><li>Consultant-specific sub-team restrictions apply during automatic and manual inpatient assignments. Off-duty equity accounts for historical eligibility, and Can Off-duty is enforced for every consultant.</li><li>Wrong official versions should be voided/restored, not hard-deleted.</li><li>Admin Login is required before Setup, Leave Approval, and Manual Edit appear.</li><li>Admin pages and admin server actions require a valid temporary session token created by username + PIN sign-in. The PIN is not stored in the browser after login.</li><li>The live RotaAssignments sheet keeps the current official amendment and active drafts. Archived amendments are stored separately by rota period to control long-term sheet size.</li><li>Team sub-admins can approve/reject leave for their assigned team only; all other admin tools remain main-admin only.</li></ul></div>`;
 }
 async function changeAdminPin(){
   const pin = (qs('#newAdminPin') && qs('#newAdminPin').value || '').trim();
-  if(!/^\d{4,8}$/.test(pin)){ toast('PIN must be 4 to 8 digits.'); return; }
+  if(!/^\d{6,8}$/.test(pin)){ toast('A new PIN must be 6 to 8 digits.'); return; }
   const r = await adminCall('updateAdminPin', pin);
   toast(r.message);
   if(r.sessionInvalidated){ const token=adminToken; clearAdminSessionLocal(); if(token){ try{ await call('logoutAdminSession',token); }catch(_){} } showTab('admin'); } else render();
@@ -1984,5 +2012,6 @@ async function changeAdminPin(){
 
 load();
 </script>
+<script src="features.js?v=3.13.0"></script>
 </body>
 </html>

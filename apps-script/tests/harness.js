@@ -119,14 +119,19 @@ function createEnv() {
       create: name => { const id = 'ARCH' + (++fileSeq); files[id] = new MockSpreadsheet(id); files[id].name = name; return files[id]; },
       flush: () => {}
     },
-    DriveApp: { getFileById: id => ({ getParents: () => ({ hasNext: () => false }), setTrashed: () => { sandbox.__trashed.push(id); } }),
+    DriveApp: { getFileById: id => ({ getParents: () => ({ hasNext: () => false }), setTrashed: () => { sandbox.__trashed.push(id); },
+        makeCopy: (name, folder) => { folder.files.push({ name, source: id, trashed: false }); } }),
+      getFoldersByName: n => { const f = sandbox.__folders[n]; let done = !f; return { hasNext: () => !done, next: () => { done = true; return f; } }; },
+      createFolder: n => (sandbox.__folders[n] = { files: [], getFiles() {
+        const list = this.files.filter(x => !x.trashed); let i = 0;
+        return { hasNext: () => i < list.length, next: () => { const x = list[i++]; return { getName: () => x.name, setTrashed: () => { x.trashed = true; } }; } }; } }),
       getRootFolder: () => ({ removeFile() {} }) },
     CacheService: { getScriptCache: () => cache },
     PropertiesService: { getScriptProperties: () => props },
     LockService: { getDocumentLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getActiveUser: () => ({ getEmail: () => '' }) },
     ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 'json' } },
-    __files: files, __db: db, __trashed: [], __openFails: false
+    __files: files, __folders: {}, __db: db, __trashed: [], __openFails: false
   };
   vm.createContext(sandbox);
   const code = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');

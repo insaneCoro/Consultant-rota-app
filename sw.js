@@ -1,7 +1,8 @@
-const CACHE_NAME = 'ctu-rota-v1.9.4';
+const CACHE_NAME = 'ctu-rota-v3.13.0';
 const APP_SHELL = [
   './',
   './index.html',
+  './features.js?v=3.13.0',
   './manifest.webmanifest?v=1.9.4',
   './icons/header-logo.png?v=1.9.4',
   './icons/favicon.png?v=1.9.4',

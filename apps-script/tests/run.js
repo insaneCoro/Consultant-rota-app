@@ -294,6 +294,147 @@ test('Schema check: skipped while the setup flag is valid, forced again by Safe 
   assert.notStrictEqual(sh.data[0].indexOf('OneConsultantPriority'), -1, 'Safe Repair adds the missing column back');
 });
 
+// ---- 3.13: swaps, draft comparison, holidays, PIN, backups, public payload ----
+function api(env, fn, args) { return JSON.parse(env.doPost({ postData: { contents: JSON.stringify({ fn, args }) } })); }
+function signedIn() {
+  const env = apiEnv(true);
+  const token = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
+  return { env, t: token };
+}
+function findSwap(env, weekNo) {
+  const rows = liveRows(env).filter(r => Number(r.WeekNo) === weekNo);
+  const a = rows.find(r => r.AssignmentPlace === 'TCU'), b = rows.find(r => r.AssignmentPlace === 'OPD');
+  return { ConsultantAID: a.ConsultantID, ConsultantBID: b.ConsultantID, WeekA: weekNo };
+}
+const placeMap = (rows) => rows.map(r => [r.WeekNo, r.AssignmentPlace, r.ConsultantID].join('|')).sort();
+
+test('Swap: request -> preview -> draft changes only the two cells -> publish', () => {
+  const { env, t } = signedIn();
+  const before = liveRows(env).filter(r => r.VersionID === 'V2');
+  assert.strictEqual(api(env, 'submitSwapRequest', [findSwap(env, 40)]).ok, true);
+  const swap = api(env, 'getSwapRequests', [t]).result[0];
+  assert.strictEqual(swap.Status, 'Pending');
+  const preview = api(env, 'previewSwap', [t, swap.SwapID]).result;
+  assert.strictEqual(preview.steps[0].aFrom, 'TCU'); assert.strictEqual(preview.steps[0].aTo, 'OPD');
+  assert.strictEqual(env.readObjects_('RotaVersions').length, 1, 'preview writes nothing');
+  const made = api(env, 'createSwapDraft', [t, swap.SwapID]);
+  assert.strictEqual(made.ok, true, made.error);
+  assert.deepStrictEqual(placeMap(liveRows(env).filter(r => r.VersionID === 'V2')), placeMap(before), 'official untouched');
+  const draft = liveRows(env).filter(r => r.VersionID === made.result.versionId);
+  assert.strictEqual(draft.length, before.length);
+  const diff = api(env, 'getDraftComparison', [t, made.result.versionId]).result;
+  assert.strictEqual(diff.changes.length, 2); assert.strictEqual(diff.weeksChanged, 1);
+  assert.strictEqual(api(env, 'getSwapRequests', [t]).result[0].Status, 'Drafted');
+  assert.strictEqual(api(env, 'publishDraftRota', [t, made.result.versionId]).ok, true);
+  assert.strictEqual(api(env, 'getSwapRequests', [t]).result[0].Status, 'Published');
+});
+
+test('Swap: a deleted draft returns the request to Pending; a second draft is refused', () => {
+  const { env, t } = signedIn();
+  api(env, 'submitSwapRequest', [findSwap(env, 40)]);
+  api(env, 'submitSwapRequest', [findSwap(env, 41)]);
+  const [x, y] = api(env, 'getSwapRequests', [t]).result;
+  const made = api(env, 'createSwapDraft', [t, x.SwapID]).result;
+  assert.match(api(env, 'createSwapDraft', [t, y.SwapID]).error, /draft is already waiting/);
+  api(env, 'deleteDraftRota', [t, made.versionId]);
+  assert.ok(api(env, 'getSwapRequests', [t]).result.every(s => s.Status === 'Pending'));
+  assert.strictEqual(api(env, 'rejectSwap', [t, y.SwapID]).ok, true);
+  assert.match(api(env, 'createSwapDraft', [t, y.SwapID]).error, /already Rejected/);
+});
+
+test('Swap: past weeks, leave, sub-team restriction and missing sign-in are refused', () => {
+  const { env, t } = signedIn();
+  assert.match(api(env, 'submitSwapRequest', [findSwap(env, 3)]).error, /already started/);
+  const req = findSwap(env, 40);
+  const start = env.iso_(env.addDays_(env.toDate_('2026-07-05'), 39 * 7));
+  env.appendObject_('LeaveRequests', { LeaveID: 'L9', ConsultantID: req.ConsultantBID, TeamID: 'T1', StartDate: start, EndDate: start, Status: 'Approved' });
+  assert.match(api(env, 'submitSwapRequest', [req]).error, /on leave/);
+  const other = findSwap(env, 42); // B takes TCU, but B may only cover EMCU
+  env.updateRow_('Consultants', 'ConsultantID', other.ConsultantBID, { SubTeamAssignment: 'SubTeam2' });
+  assert.match(api(env, 'submitSwapRequest', [other]).error, /not assigned to cover TCU/);
+  assert.strictEqual(env.__db.getSheetByName('SwapRequests') ? env.readObjects_('SwapRequests').length : 0, 0);
+  ['getSwapRequests', 'getHolidays', 'saveHolidays', 'createBackupNow', 'getBackupStatus', 'getDraftComparison', 'previewSwap', 'createSwapDraft', 'rejectSwap']
+    .forEach(fn => assert.match(api(env, fn, ['', 'x']).error, /sign in again/i, fn + ' must require sign-in'));
+  assert.strictEqual(api(env, 'runWeeklyBackup', []).ok, false, 'trigger function is not public');
+  assert.strictEqual(api(env, 'installWeeklyBackup', []).ok, false);
+});
+
+test('Holidays: saved, sorted, validated', () => {
+  const { env, t } = signedIn();
+  assert.strictEqual(api(env, 'saveHolidays', [t, [{ name: 'National Day', date: '2027-09-23' }, { name: 'Founding', date: '2027-02-22' }]]).ok, true);
+  assert.deepStrictEqual(api(env, 'getHolidays', [t]).result.map(h => h.date), ['2027-02-22', '2027-09-23']);
+  assert.match(api(env, 'saveHolidays', [t, [{ name: '', date: 'x' }]]).error, /name and a date/);
+});
+
+test('PIN: weak new PINs are refused, the existing PIN still signs in', () => {
+  const { env, t } = signedIn();
+  ['1234', '111111', '123456', '987654'].forEach(pin => assert.strictEqual(api(env, 'updateAdminPin', [t, pin]).ok, false, pin));
+  assert.strictEqual(api(env, 'loginAdmin', ['tester', '246810']).ok, true);
+  assert.strictEqual(api(env, 'updateAdminPin', [t, '582914']).ok, true);
+});
+
+test('Backup: copies are made and only the newest 8 are kept', () => {
+  const { env, t } = signedIn();
+  let n = 0;
+  const format = env.Utilities.formatDate;
+  env.Utilities.formatDate = (d, tz, f) => f === 'yyyy-MM-dd HH:mm' ? '2026-12-' + String(10 + (++n)) + ' 03:00' : format(d, tz, f);
+  for (let i = 0; i < 10; i++) assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
+  const files = env.__folders['CTU ROTA Backups'].files;
+  assert.strictEqual(files.filter(f => !f.trashed).length, 8);
+  assert.ok(files.filter(f => f.trashed).every(f => f.name < 'Rota database backup 2026-12-13'), 'oldest removed');
+  assert.strictEqual(api(env, 'getBackupStatus', [t]).result.weekly, false);
+});
+
+test('Public payload carries no consultant notes', () => {
+  const env = apiEnv(true);
+  env.updateRow_('Consultants', 'ConsultantID', 'A', { Notes: 'private remark' });
+  const out = api(env, 'getStartupPayload', []);
+  assert.strictEqual(out.ok, true);
+  assert.ok(!JSON.stringify(out).includes('private remark'));
+  assert.ok(out.result.consultants.every(c => c.Name && !('Notes' in c)));
+});
+
+// ---- 3.13: the calculations behind the new screens (features.js) ----
+function featureFns() {
+  const ctx = { safeLocalGet: () => '', qs: () => null, window: {}, console };
+  const noop = () => {};
+  ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render'].forEach(n => ctx[n] = noop);
+  Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null } });
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
+  return ctx;
+}
+const plain = x => JSON.parse(JSON.stringify(x));
+
+test('Screens: fairness counts share over available weeks and finds runs', () => {
+  const f = featureFns();
+  const d = (weekNo, id, place) => ({ weekNo, weekStart: '2027-01-' + String(weekNo).padStart(2, '0'), teamId: 'T', id, name: id, place });
+  const duties = [d(1, 'A', 'TCU'), d(2, 'A', 'EMCU'), d(3, 'A', 'TCU'), d(4, 'A', 'Leave'), d(5, 'A', 'OPD'), d(1, 'B', 'OPD')];
+  const s = plain(f.fairnessStats_(duties, 'T', { range: 'all', from: '', today: '2027-01-02' }));
+  const a = s.people.find(p => p.id === 'A');
+  assert.deepStrictEqual([a.inpatient, a.available, a.share, a.backToBack, a.longest, a.longestFrom, a.leave], [3, 4, 75, 2, 3, 1, 1]);
+  assert.strictEqual(plain(f.fairnessStats_(duties, 'T', { range: 'done', from: '', today: '2027-01-02' })).people.find(p => p.id === 'A').inpatient, 2);
+});
+
+test('Screens: leave map flags the weeks with no spare consultant', () => {
+  const f = featureFns();
+  const team = { TeamID: 'T', TeamType: 'SubTeam', SubTeamFrom: '2027-01-01' };
+  const people = ['A', 'B', 'C', 'D'].map(x => ({ ConsultantID: x, Name: x, TeamID: 'T', CurrentStatus: 'Active' }));
+  const leave = (id, status) => ({ ConsultantID: id, Status: status, StartDate: '2027-01-03', EndDate: '2027-01-09' });
+  const meta = { StartDate: '2027-01-03', Weeks: 2 };
+  let w = plain(f.leaveMap_(team, people, [leave('A', 'Approved'), leave('B', 'Approved'), leave('C', 'Pending')], meta));
+  assert.deepStrictEqual([w[0].level, w[0].available, w[0].pending, w[1].level], ['red', 2, ['C'], 'green']);
+  w = plain(f.leaveMap_(team, people, ['A', 'B', 'C'].map(x => leave(x, 'Approved')), meta));
+  assert.strictEqual(w[0].level, 'critical');
+});
+
+test('Screens: calendar file has one all-day week per duty', () => {
+  const f = featureFns();
+  const ics = f.buildIcs_('Dr A', [{ weekStart: '2027-01-03', weekNo: 27, id: 'A', place: 'TCU', teamName: 'Med; TCU' }], '20261222T000000Z');
+  assert.match(ics, /DTSTART;VALUE=DATE:20270103\r\nDTEND;VALUE=DATE:20270110/);
+  assert.match(ics, /SUMMARY:TCU – Med\\; TCU/);
+});
+
 let failed = 0;
 tests.forEach(t => {
   try { t.fn(); console.log('PASS ' + t.name); }

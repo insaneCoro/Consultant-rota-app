@@ -1,5 +1,6 @@
 // Offline regression tests for storage safety and the leave-amendment path.
-// Usage: TZ=Asia/Riyadh node apps-script/tests/run.js
+// Usage: TZ=Asia/Riyadh node apps-script/tests/run.js        (all tests)
+//        TZ=Asia/Riyadh node apps-script/tests/run.js 1/4    (one of four parts, to run side by side)
 'use strict';
 const assert = require('assert');
 const { createEnv, seed } = require('./harness');
@@ -641,6 +642,108 @@ test('Publish: no draft of any type can rewrite a finished week', () => {
   assert.strictEqual(api(env, 'publishDraftRota', [t, draft.VersionID]).ok, true, 'in time it publishes normally');
 });
 
+// ---- 3.14 ----
+test('Leave: the warning before approving, amending or cancelling matches what then happens', () => {
+  let lost = 0, kept = 0;
+  const check = (env, t, id, change, act) => {
+    const before = snapshot(env), said = api(env, 'getLeaveSwapImpact', [t, id, change]);
+    assert.strictEqual(said.ok, true, said.error); assert.strictEqual(snapshot(env), before, 'the check writes nothing');
+    const out = act(); assert.strictEqual(out.ok, true, out.error);
+    assert.strictEqual(out.result.swapWarning ? 1 : 0, said.result.swaps.length, change.action);
+    if (said.result.swaps.length) { lost++; assert.ok(out.result.swapWarning.includes(said.result.swaps[0])); } else kept++;
+  };
+  const send = (env, id, week) => api(env, 'submitLeaveRequest', [{ ConsultantID: id, StartDate: weekISO(env, week), EndDate: weekISO(env, week) }]).result.leave.LeaveID;
+  ['A', 'B', 'C', 'D'].forEach(id => [31, 36, 45].forEach(week => {
+    const { env, t } = signedIn();
+    publishSwap(env, t, findSwap(env, 40));
+    const leave = send(env, id, week);
+    check(env, t, leave, { action: 'approve' }, () => api(env, 'approveLeave', [t, leave, '']));
+  }));
+  ['A', 'B', 'C', 'D'].forEach(id => ['cancel', 'amend'].forEach(action => {
+    const { env, t } = signedIn(), leave = send(env, id, 32);
+    assert.strictEqual(api(env, 'approveLeave', [t, leave, '']).ok, true);
+    const latest = env.getLatestVersion_().VersionID, rows = liveRows(env).filter(r => r.VersionID === latest && Number(r.WeekNo) === 40);
+    const at = p => rows.find(r => r.AssignmentPlace === p).ConsultantID;
+    publishSwap(env, t, { ConsultantAID: at('TCU'), ConsultantBID: at('OPD'), WeekA: 40 });
+    const start = weekISO(env, 32), end = weekISO(env, 34);
+    check(env, t, leave, { action, StartDate: start, EndDate: end }, () => action === 'cancel' ? api(env, 'cancelApprovedLeave', [t, leave, '']) : api(env, 'amendApprovedLeave', [t, leave, start, end, 'longer']));
+  }));
+  assert.ok(lost > 2 && kept > 2, 'both outcomes are covered: ' + lost + '/' + kept);
+  const { env } = signedIn();
+  assert.strictEqual(api(env, 'getLeaveSwapImpact', ['', send(env, 'A', 31), {}]).ok, false, 'needs a sign-in');
+});
+
+test('Swap status: a consultant sees only their own requests, without notes or admin names', () => {
+  const { env, t } = signedIn(), req = Object.assign(findSwap(env, 40), { Note: 'private reason' });
+  const mine = id => api(env, 'getMySwaps', [id]).result, other = ['A', 'B', 'C', 'D'].find(x => x !== req.ConsultantAID && x !== req.ConsultantBID);
+  assert.deepStrictEqual(mine(req.ConsultantAID), []);
+  api(env, 'submitSwapRequest', [req]);
+  assert.strictEqual(mine(req.ConsultantAID)[0].status, 'Pending');
+  assert.deepStrictEqual(mine(req.ConsultantAID)[0].weeks, [{ weekNo: 40, from: 'TCU', to: 'OPD' }]);
+  assert.deepStrictEqual(mine(req.ConsultantBID)[0].weeks, [{ weekNo: 40, from: 'OPD', to: 'TCU' }]);
+  assert.deepStrictEqual(mine(other), []);
+  const made = api(env, 'createSwapDraft', [t, api(env, 'getSwapRequests', [t]).result[0].SwapID]).result;
+  assert.strictEqual(mine(req.ConsultantAID)[0].status, 'Drafted');
+  api(env, 'publishDraftRota', [t, made.versionId]);
+  assert.strictEqual(mine(req.ConsultantAID)[0].status, 'Published');
+  assert.ok(!/private reason|Admin/.test(JSON.stringify(mine(req.ConsultantAID))));
+  assert.strictEqual(api(env, 'getMySwaps', ['nobody']).ok, false);
+});
+
+test('To-do: counts what is waiting, for the main admin only', () => {
+  const { env, t } = signedIn(), todo = () => api(env, 'getAdminTodo', [t]).result;
+  assert.deepStrictEqual([todo().pendingLeave, todo().pendingSwaps], [0, 0]);
+  api(env, 'submitLeaveRequest', [{ ConsultantID: 'A', StartDate: weekISO(env, 45), EndDate: weekISO(env, 45) }]);
+  api(env, 'submitSwapRequest', [findSwap(env, 40)]);
+  assert.deepStrictEqual([todo().pendingLeave, todo().pendingSwaps], [1, 1]);
+  const made = api(env, 'createSwapDraft', [t, api(env, 'getSwapRequests', [t]).result[0].SwapID]).result;
+  assert.strictEqual(todo().pendingSwaps, 0);
+  api(env, 'deleteDraftRota', [t, made.versionId]);
+  assert.strictEqual(todo().pendingSwaps, 1, 'a deleted draft puts the request back');
+  ['getAdminTodo', 'runHealthCheck', 'checkLatestBackup', 'getVersionChanges'].forEach(fn => assert.strictEqual(api(env, fn, ['']).ok, false, fn));
+});
+
+test('Health check: a normal rota passes, and each kind of damage is found without changing anything', () => {
+  const failing = env => { const t = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken, before = snapshot(env), out = api(env, 'runHealthCheck', [t]);
+    assert.strictEqual(out.ok, true, out.error); assert.strictEqual(snapshot(env), before);
+    return out.result.checks.filter(c => !c.ok && c.name !== 'Backups').map(c => c.name); };
+  const rows = (env, fn) => { const sh = env.__db.getSheetByName(SA), h = sh.data[0]; sh.data = [h].concat(sh.data.slice(1).filter(line => fn(line, k => h.indexOf(k)) !== false)); };
+  const week = (line, at) => Number(line[at('WeekNo')]);
+  assert.deepStrictEqual(failing(signedIn().env), []);
+  let { env } = signedIn(); rows(env, (l, at) => week(l, at) !== 44); assert.deepStrictEqual(failing(env), ['Every week has assignments']);
+  env = signedIn().env; rows(env, (l, at) => !(week(l, at) === 44 && l[at('AssignmentPlace')] === 'TCU'));
+  assert.deepStrictEqual(failing(env), ['Inpatient is covered', 'Every active consultant is in the rota']);
+  env = signedIn().env; let first = ''; rows(env, (l, at) => { if (week(l, at) === 44) { if (!first) first = l[at('ConsultantID')]; else if (l[at('AssignmentPlace')] === 'OPD') l[at('ConsultantID')] = first; } });
+  assert.ok(failing(env).includes('Nobody has two duties in one week'));
+  env = signedIn().env; const day = weekISO(env, 44); env.appendRows_('LeaveRequests', [{ LeaveID: 'LX', ConsultantID: 'A', TeamID: 'T1', StartDate: day, EndDate: day, Status: 'Approved' }]);
+  assert.deepStrictEqual(failing(env), ['Leave matches the rota']);
+  env = signedIn().env; ['B', 'C', 'D'].forEach(id => env.updateRow_('Consultants', 'ConsultantID', id, { SubTeamAssignment: 'SubTeam2' }));
+  assert.deepStrictEqual(failing(env), ['At least two people can cover each sub-team']);
+  env = signedIn().env; env.appendRows_('RotaVersions', [{ VersionID: 'V1', AmendmentNo: 0, Status: 'Official', PeriodID: 'P1', StartDate: '2026-07-05', EndDate: '2027-07-03', Weeks: 52 }]); assert.ok(failing(env).includes('One official rota'));
+});
+
+test('Backup test: opens the newest copy, reports damage, never changes the live data', () => {
+  const { env, t } = signedIn(), run = () => api(env, 'checkLatestBackup', [t]);
+  assert.match(run().error, /no backup to test/i);
+  api(env, 'createBackupNow', [t]);
+  let out = run().result;
+  assert.strictEqual(out.ok, true, out.problems.join()); assert.deepStrictEqual([out.official.weeksFound, out.official.weeks], [52, 52]);
+  assert.match(api(env, 'getBackupStatus', [t]).result.lastCheck, /complete/);
+  const copy = env.__files[env.__folders['CTU ROTA Backups'].files[0].id], sh = copy.getSheetByName(SA), at = sh.data[0].indexOf('WeekNo');
+  sh.data = sh.data.filter((l, i) => !i || Number(l[at]) < 50); delete copy.sheets.Teams;
+  const live = liveRows(env).length; out = run().result;
+  assert.strictEqual(out.ok, false); assert.match(out.problems.join(' '), /Teams.*missing.*49 of 52 weeks/); assert.strictEqual(liveRows(env).length, live);
+});
+
+test('History: a version lists what it changed, also after it was archived', () => {
+  const { env, t } = signedIn(), req = findSwap(env, 40), done = publishSwap(env, t, req);
+  approveLeaveIn(env, t, 'A', 45);
+  const out = api(env, 'getVersionChanges', [t, done.versionId]).result;
+  assert.strictEqual(out.comparable, true); assert.match(out.reason, /^Swap:/);
+  assert.deepStrictEqual(out.changes.map(c => [c.weekNo, c.from, c.to]).sort(), [[40, 'OPD', 'TCU'], [40, 'TCU', 'OPD']]);
+  assert.strictEqual(api(env, 'getVersionChanges', [t, 'V2']).result.comparable, false);
+});
+
 test('Public payload carries no consultant notes', () => {
   const env = apiEnv(true);
   env.updateRow_('Consultants', 'ConsultantID', 'A', { Notes: 'private remark' });
@@ -654,7 +757,7 @@ test('Public payload carries no consultant notes', () => {
 function featureFns() {
   const ctx = { safeLocalGet: () => '', qs: () => null, window: {}, console };
   const noop = () => {};
-  ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render'].forEach(n => ctx[n] = noop);
+  ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render', 'chip', 'renderAuditLog'].forEach(n => ctx[n] = noop);
   Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null } });
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
@@ -691,6 +794,32 @@ test('Screens: calendar file has one all-day week per duty', () => {
   assert.match(ics, /SUMMARY:TCU – Med\\; TCU/);
 });
 
+test('Screens: "your rota changed" lists only upcoming weeks that differ', () => {
+  const f = featureFns(), meta = { StartDate: '2027-01-03' };
+  assert.deepStrictEqual(plain(f.dutyChanges_({ 1: 'TCU', 2: 'OPD', 3: 'OPD', 4: 'EMCU' }, { 1: 'OPD', 2: 'OPD', 3: 'TCU', 5: 'OPD' }, meta, '2027-01-12')),
+    [{ weekNo: 3, from: 'OPD', to: 'TCU' }, { weekNo: 4, from: 'EMCU', to: '' }, { weekNo: 5, from: '', to: 'OPD' }]);
+});
+
+test('Screens: a sub-team left to one consultant is flagged', () => {
+  const f = featureFns(), team = { TeamID: 'T', TeamName: 'Med', TeamType: 'SubTeam', SubTeamConfig: 'TCU,EMCU', Active: 'Yes' };
+  const risks = settings => plain(f.subTeamRisks_([team], settings.map((s, i) => ({ ConsultantID: 'c' + i, Name: 'Dr ' + i, TeamID: 'T', CurrentStatus: 'Active', SubTeamAssignment: s })))).map(x => [x.role, x.name]);
+  assert.deepStrictEqual(risks(['SubTeam1', 'SubTeam2', 'SubTeam2', 'SubTeam2']), [['TCU', 'Dr 0']]);
+  assert.deepStrictEqual(risks(['SubTeam2', 'SubTeam2', 'SubTeam2']), [['TCU', '']]);
+  [['Any', 'Any', 'Any', 'Any'], ['SubTeam1', 'SubTeam1', 'SubTeam2', 'SubTeam2'], ['SubTeam1', 'Any', 'SubTeam2', 'SubTeam2'], ['SubTeam1', 'SubTeam2']].forEach(x => assert.deepStrictEqual(risks(x), [], x.join()));
+});
+
+test('Screens: the to-do list shows what is waiting and stays empty otherwise', () => {
+  const f = featureFns(), meta = { StartDate: '2027-01-03' }, fine = { lastBackupAt: 'x', weekly: true };
+  const items = (info, versions, conflicts) => plain(f.todoItems_(info, versions, conflicts, meta, '2027-01-12')).map(x => x.text);
+  assert.deepStrictEqual(items({ pendingLeave: 0, pendingSwaps: 0, backup: fine }, [{ Status: 'Official' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 1 }]), []);
+  assert.deepStrictEqual(items({ pendingLeave: 1, pendingSwaps: 2, backup: Object.assign({}, fine, { overdue: true }) }, [{ Status: 'Draft' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 3 }]),
+    ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 3', 'The weekly backup is overdue']);
+});
+
+// Optional "1/4": every fourth test, so four processes together run them all exactly once.
+const part = (process.argv[2] || '1/1').split('/').map(Number);
+if (!(part[0] >= 1 && part[0] <= part[1])) throw new Error('Use a part such as 1/4');
+tests.splice(0, tests.length, ...tests.filter((t, i) => i % part[1] === part[0] - 1));
 let failed = 0;
 tests.forEach(t => {
   try { t.fn(); console.log('PASS ' + t.name); }

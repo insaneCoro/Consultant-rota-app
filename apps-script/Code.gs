@@ -8,7 +8,7 @@
 const APP = {
   timezone: 'Asia/Riyadh',
   title: 'CTU ROTA',
-  version: '3.13.0-rc1'
+  version: '3.14.0-rc1'
 };
 
 const SHEETS = {
@@ -138,7 +138,7 @@ function handleApiRequest_(e) {
     route = fn; // Server-defined allowlisted name only, never user input.
     const result = API_WHITELIST_[fn].apply(null, args);
     success = true;
-    return jsonOutput_({ ok: true, result: result });
+    return jsonOutput_({ ok: true, result: result, ms: Date.now() - startedAt }); // server time, shown in Performance Diagnostics
   } catch (err) {
     return jsonOutput_({ ok: false, error: (err && err.message) || String(err) });
   } finally {
@@ -215,7 +215,13 @@ const API_WHITELIST_ = {
   getHolidays: getHolidays,
   saveHolidays: saveHolidays,
   getBackupStatus: getBackupStatus,
-  createBackupNow: createBackupNow
+  createBackupNow: createBackupNow,
+  checkLatestBackup: checkLatestBackup,
+  runHealthCheck: runHealthCheck,
+  getAdminTodo: getAdminTodo,
+  getVersionChanges: getVersionChanges,
+  getLeaveSwapImpact: getLeaveSwapImpact,
+  getMySwaps: getMySwaps
 };
 
 // Best-effort "Add to Home Screen" support for Android/Chrome. iOS Safari does not read this
@@ -4113,8 +4119,9 @@ function archiveOfficialVersions_(periodId) {
 }
 
 function archiveVersion_(versionId) {
-  archiveVersionAssignments_(versionId);
-  updateRow_(SHEETS.RotaVersions, 'VersionID', versionId, { Status: 'Archived' });
+  // One row update for the storage details and the status together, instead of two.
+  if (!archiveVersionAssignments_(versionId, { Status: 'Archived' }).archived)
+    updateRow_(SHEETS.RotaVersions, 'VersionID', versionId, { Status: 'Archived' });
 }
 
 function assignmentArchiveSheetName_(version) {
@@ -4173,10 +4180,10 @@ function writeArchiveSheet_(archive, sheetName, rows) {
     const values = rows.map(r => headers.map(h => r[h] === undefined ? '' : r[h]));
     sh.getRange(2, 1, values.length, headers.length).setValues(sheetSafeRows_(values));
   }
-  sh.autoResizeColumns(1, headers.length);
+  // Column widths are not adjusted: nobody waits on an archive sheet, but everybody waits on this call.
 }
 
-function archiveVersionAssignments_(versionId) {
+function archiveVersionAssignments_(versionId, extraFields) {
   const version = readObjects_(SHEETS.RotaVersions).find(v => String(v.VersionID) === String(versionId));
   if (!version) throw new Error('Rota version was not found for assignment archiving.');
   const liveRows = readObjects_(SHEETS.RotaAssignments).filter(r => String(r.VersionID) === String(versionId));
@@ -4189,9 +4196,9 @@ function archiveVersionAssignments_(versionId) {
   writeArchiveSheet_(archive, sheetName, liveRows);
   const removed = removeVersionAssignmentsFromLive_(version.VersionID);
   if (removed !== liveRows.length) throw new Error(`Assignment archive safety check failed: expected to move ${liveRows.length} rows but moved ${removed}.`);
-  updateRow_(SHEETS.RotaVersions, 'VersionID', version.VersionID, {
+  updateRow_(SHEETS.RotaVersions, 'VersionID', version.VersionID, Object.assign({
     AssignmentStorage: 'Archive', ArchiveSheetName: sheetName, AssignmentCount: liveRows.length
-  });
+  }, extraFields || {}));
   return { archived: true, count: liveRows.length, sheetName: sheetName };
 }
 
@@ -5196,7 +5203,7 @@ function normalizeYesNo_(value, defaultValue) {
 }
 
 // ---------------------------------------------------------------------------
-// 3.13 additions. None of these change how the scheduling engine assigns weeks.
+// 3.13 and 3.14 additions. None of these change how the scheduling engine assigns weeks.
 // ---------------------------------------------------------------------------
 
 function assertStrongNewPin_(pin) {
@@ -5244,6 +5251,109 @@ function getDraftComparison(adminToken, versionId) {
     const changes = compareAssignmentRows_(getVersionAssignments_(latest.VersionID), getVersionAssignments_(draft.VersionID));
     return Object.assign(base, { comparable: true, outdated: String(draft.BasedOnVersionID || '') !== String(latest.VersionID),
       changes: changes, weeksChanged: Object.keys(changes.reduce((m, c) => (m[c.weekNo] = 1, m), {})).length });
+  });
+}
+
+// What one published version changed compared with the version it was based on.
+function getVersionChanges(adminToken, versionId) {
+  return withAdminReadMemo_(function() {
+    requireAdminPin_(adminToken);
+    const versions = getRotaVersions_(), version = versions.find(v => v.VersionID === versionId);
+    if (!version) throw new Error('Rota version was not found.');
+    const out = { amendmentNo: version.AmendmentNo, type: version.Type || '', reason: version.Reason || '', createdAt: version.CreatedAt || '', changes: [] };
+    const base = versions.find(v => v.VersionID === String(version.BasedOnVersionID || ''));
+    const before = base ? getVersionAssignments_(base.VersionID) : [], after = getVersionAssignments_(versionId);
+    if (!before.length || !after.length)
+      return Object.assign(out, { comparable: false, message: base ? 'The assignments of one of the two versions are no longer stored.' : 'This was the first version of its rota period.' });
+    return Object.assign(out, { comparable: true, basedOn: base.AmendmentNo, changes: compareAssignmentRows_(before, after) });
+  });
+}
+
+// What is waiting for the main admin. Read only.
+function getAdminTodo(adminToken) {
+  return withAdminReadMemo_(function() {
+    const backup = getBackupStatus(adminToken); // also checks the sign-in
+    const versionIds = {};
+    getRotaVersions_().forEach(v => versionIds[v.VersionID] = true);
+    return {
+      pendingLeave: readObjects_(SHEETS.LeaveRequests).filter(l => normalizeStatus_(l.Status) === 'pending').length,
+      pendingSwaps: readObjects_(SHEETS.SwapRequests).filter(x => x.Status === 'Pending' || (x.Status === 'Drafted' && !versionIds[x.VersionID])).length,
+      backup: backup
+    };
+  });
+}
+
+// ---- Health check (read only) ----
+// Looks for problems in the official rota. It reports them and never repairs anything.
+function runHealthCheck(adminToken) {
+  return withAdminReadMemo_(function() {
+    requireAdminPin_(adminToken);
+    const latest = getLatestVersion_();
+    if (!latest) return { checkedAt: now_(), amendmentNo: '', checks: [{ name: 'Official rota', ok: false, details: ['There is no official rota.'] }] };
+    const start = toDate_(latest.StartDate), weeks = Number(latest.Weeks || 52);
+    const thisSunday = startOfWeekSunday_(new Date()), consultants = consultantMap_(), leaves = getApprovedLeaves_();
+    const teams = getTeams_().filter(t => String(t.Active) !== 'No'), byWeek = {};
+    getVersionAssignments_(latest.VersionID).forEach(r => (byWeek[Number(r.WeekNo)] = byWeek[Number(r.WeekNo)] || []).push(r));
+    const found = { missing: [], twice: [], uncovered: [], unplanned: [], leave: [], unknown: [], runs: [] }, run = {};
+    const away = ['Leave', 'Inactive'], notInpatient = ['OPD', 'Off-duty', 'Reserve', 'Leave', 'Inactive'];
+    for (let w = 1; w <= weeks; w++) {
+      const from = addDays_(start, (w - 1) * 7), to = addDays_(from, 6), rows = byWeek[w] || [];
+      const label = 'Week ' + w + ' (' + iso_(from) + '): ', name = id => (consultants[id] || {}).Name || id;
+      if (!rows.length) { found.missing.push('Week ' + w + ' (' + iso_(from) + ') has no assignments.'); continue; }
+      const people = rows.filter(r => !isManualCoverId_(r.ConsultantID)), places = {};
+      people.forEach(r => (places[r.ConsultantID] = places[r.ConsultantID] || []).push(String(r.AssignmentPlace)));
+      Object.keys(places).forEach(id => {
+        if (places[id].length > 1) found.twice.push(label + name(id) + ' has ' + places[id].join(' and ') + '.');
+        run[id] = places[id].some(p => notInpatient.indexOf(p) === -1) ? (run[id] || 0) + 1 : 0;
+        if (from >= thisSunday && run[id] === 3) found.runs.push(name(id) + ' has three or more inpatient weeks in a row, reaching the third in Week ' + w + '.');
+      });
+      Object.keys(run).forEach(id => { if (!places[id]) run[id] = 0; });
+      if (from < thisSunday) continue; // finished weeks are history
+      teams.forEach(t => {
+        const own = rows.filter(r => String(r.TeamID) === String(t.TeamID));
+        const members = Object.keys(consultants).map(id => consultants[id]).filter(c => String(c.TeamID) === String(t.TeamID) && isActiveForWeek_(c, from, to));
+        if (!own.length && !members.length) return;
+        const roles = subTeamNamesForView_(t, from, own), posts = roles.length ? roles : ['Team'];
+        posts.filter(p => !own.some(r => r.AssignmentPlace === p)).forEach(p => found.uncovered.push(label + t.TeamName + ' has nobody on ' + (p === 'Team' ? 'inpatient' : p) + '.'));
+        // The week in progress is never recalculated, so staffing and leave are compared from next week.
+        if (from > thisSunday) members.filter(c => !places[c.ConsultantID]).forEach(c => found.unplanned.push(label + c.Name + ' is active but not in the rota.'));
+      });
+      if (from > thisSunday) Object.keys(places).forEach(id => {
+        const c = consultants[id], onLeave = isOnLeave_(id, from, to, leaves), working = places[id].filter(p => away.indexOf(p) === -1);
+        if (!c) { found.unknown.push(label + id + ' is not in the consultant list.'); return; }
+        if (working.length && isInactiveForWeek_(c, from, to)) found.unknown.push(label + c.Name + ' is inactive but has ' + working.join(' and ') + '.');
+        else if (onLeave && working.length) found.leave.push(label + c.Name + ' has approved leave but is on ' + working.join(' and ') + '.');
+        else if (!onLeave && places[id].indexOf('Leave') !== -1) found.leave.push(label + c.Name + ' is shown on leave without approved leave.');
+      });
+    }
+    const officials = getRotaVersions_().filter(v => v.Status === 'Official' && String(v.PeriodID) === String(latest.PeriodID)).length;
+    const limited = [];
+    teams.filter(t => isSubTeamActiveForWeek_(t, thisSunday)).forEach(t => {
+      const roles = subTeamNames_(t), next = addDays_(thisSunday, 7);
+      const members = Object.keys(consultants).map(id => consultants[id]).filter(c => String(c.TeamID) === String(t.TeamID) && isActiveForWeek_(c, next, addDays_(next, 6)));
+      if (members.length > 2) roles.forEach(role => {
+        const allowed = members.filter(c => consultantAllowedInSubTeam_(c, role, roles, next));
+        if (allowed.length < 2) limited.push(t.TeamName + ': ' + (allowed.length ? 'only ' + allowed[0].Name : 'nobody') + ' may cover ' + role + '.');
+      });
+    });
+    const backup = getBackupStatus(adminToken), backupIssues = [];
+    if (!backup.lastBackupAt) backupIssues.push('No backup has been made yet.');
+    if (!backup.weekly) backupIssues.push('Weekly backups are off.');
+    if (backup.overdue) backupIssues.push('The weekly backup is overdue. Last backup: ' + backup.lastBackupAt + '.');
+    if (backup.problem) backupIssues.push(backup.problem);
+    const check = (name, details) => ({ name: name, ok: !details.length, details: details.slice(0, 10), more: Math.max(0, details.length - 10) });
+    return { checkedAt: now_(), amendmentNo: latest.AmendmentNo, periodName: latest.PeriodName || '', checks: [
+      check('One official rota', officials === 1 ? [] : [officials + ' versions are marked Official in this period.']),
+      check('Every week has assignments', found.missing),
+      check('Nobody has two duties in one week', found.twice),
+      check('Inpatient is covered', found.uncovered),
+      check('Every active consultant is in the rota', found.unplanned),
+      check('Leave matches the rota', found.leave),
+      check('No unknown or inactive consultants', found.unknown),
+      check('No run of three inpatient weeks', found.runs),
+      check('At least two people can cover each sub-team', limited),
+      check('Backups', backupIssues)
+    ] };
   });
 }
 
@@ -5326,19 +5436,72 @@ function swapInPlace_(swap, rows) {
   return duties.length > 0 && duties.every(d => has(d.week, swap.ConsultantAID, d.b) && has(d.week, swap.ConsultantBID, d.a));
 }
 
-// Names the approved swaps that are in oldRows but no longer in newRows. The rota is
-// already saved when this runs, so a failure here must never undo it.
+// The approved swaps that are in oldRows but no longer in newRows, e.g. "Dr A / Dr B (Week 40)".
+function lostSwaps_(periodId, oldRows, newRows) {
+  const consultants = consultantMap_(), name = id => (consultants[id] || {}).Name || id;
+  return readObjects_(SHEETS.SwapRequests).filter(x => x.VersionID && String(x.PeriodID) === String(periodId) &&
+    swapInPlace_(x, oldRows) && !swapInPlace_(x, newRows))
+    .map(x => name(x.ConsultantAID) + ' / ' + name(x.ConsultantBID) + ' (Week ' + swapDuties_(x).map(d => d.week).join(' and ') + ')');
+}
+
+// The rota is already saved when this runs, so a failure here must never undo it.
 function swapWarning_(periodId, oldRows, newRows) {
   try {
-    const consultants = consultantMap_(), name = id => (consultants[id] || {}).Name || id;
-    const lost = readObjects_(SHEETS.SwapRequests).filter(x => x.VersionID && String(x.PeriodID) === String(periodId) &&
-      swapInPlace_(x, oldRows) && !swapInPlace_(x, newRows));
+    const lost = lostSwaps_(periodId, oldRows, newRows);
     if (!lost.length) return '';
-    return 'The rota was saved, but it changed these approved swaps: ' + lost.map(x => name(x.ConsultantAID) + ' / ' + name(x.ConsultantBID) +
-      ' (Week ' + swapDuties_(x).map(d => d.week).join(' and ') + ')').join('; ') + '. They are now marked Overwritten. Request them again if they are still needed.';
+    return 'The rota was saved, but it changed these approved swaps: ' + lost.join('; ') +
+      '. They are now marked Overwritten. Request them again if they are still needed.';
   } catch (err) {
     return 'The rota was saved, but approved swaps could not be checked. Review them in Fairness > Swaps.';
   }
+}
+
+// Read only: which approved swaps a leave decision would undo, before it is made.
+// change: { action: 'approve' | 'cancel' | 'amend', StartDate, EndDate } (dates for 'amend').
+function getLeaveSwapImpact(adminToken, leaveId, change) {
+  return withAdminReadMemo_(function() {
+    const leave = readObjects_(SHEETS.LeaveRequests).find(l => l.LeaveID === leaveId);
+    if (!leave) throw new Error('Leave request was not found.');
+    requireLeaveAdmin_(adminToken, leave);
+    const none = { swaps: [] }, latest = getLatestVersion_(), action = String((change && change.action) || 'approve');
+    if (!latest) return none;
+    const others = getApprovedLeaves_().filter(l => l.LeaveID !== leaveId);
+    let from = String(leave.StartDate), until = String(leave.EndDate), leaves = others.concat([leave]);
+    if (action === 'cancel') leaves = others;
+    if (action === 'amend') {
+      const start = iso_(toDate_(change.StartDate)), end = iso_(toDate_(change.EndDate));
+      leaves = others.concat([Object.assign({}, leave, { StartDate: start, EndDate: end })]);
+      if (start < from) from = start;
+      if (end > until) until = end;
+    }
+    // Same cut-off as createAmendmentFromDate_: nothing before the next unstarted week changes.
+    const nextSunday = addDays_(startOfWeekSunday_(new Date()), 7), requested = startOfWeekSunday_(toDate_(from));
+    const effective = nextSunday > requested ? nextSunday : requested;
+    if (effective > toDate_(latest.EndDate) || toDate_(until) < effective) return none;
+    const original = getVersionAssignments_(latest.VersionID), week = getWeekNoForDate_(toDate_(latest.StartDate), effective, Number(latest.Weeks || 52));
+    const atRisk = readObjects_(SHEETS.SwapRequests).some(x => x.VersionID && String(x.PeriodID) === String(latest.PeriodID) &&
+      swapDuties_(x).some(d => d.week >= week) && swapInPlace_(x, original));
+    if (!atRisk) return none; // skips the simulation in the usual case
+    return { swaps: lostSwaps_(latest.PeriodID, original, simulateAmendment_(latest, effective, leaves, null, [String(leave.TeamID)]).rows) };
+  });
+}
+
+// Public, like the leave status list: one consultant's swap requests, without notes or admin names.
+function getMySwaps(consultantId) {
+  setupDatabase();
+  const consultants = consultantMap_(), id = String(consultantId || '');
+  if (!consultants[id]) throw new Error('Please select a valid consultant.');
+  const latest = getLatestVersion_();
+  if (!latest) return [];
+  const versions = getRotaVersions_();
+  return readObjects_(SHEETS.SwapRequests)
+    .filter(x => String(x.PeriodID) === String(latest.PeriodID) && (x.ConsultantAID === id || x.ConsultantBID === id))
+    .sort((a, b) => String(b.SubmittedAt).localeCompare(String(a.SubmittedAt))).slice(0, 10)
+    .map(x => {
+      const view = swapView_(x, consultants, versions), first = x.ConsultantAID === id;
+      return { with: first ? view.ConsultantBName : view.ConsultantAName, status: view.Status, sentAt: x.SubmittedAt,
+        weeks: swapDuties_(x).map(d => ({ weekNo: d.week, from: first ? d.a : d.b, to: first ? d.b : d.a })) };
+    });
 }
 
 function swapView_(swap, consultants, versions) {
@@ -5601,7 +5764,52 @@ function getBackupStatus(adminToken) {
   const last = props.getProperty('LAST_BACKUP_AT') || '', weekly = props.getProperty('WEEKLY_BACKUP') === 'on';
   const oldest = iso_(addDays_(new Date(), -8));
   return { lastBackupAt: last, weekly: weekly, folder: BACKUP_FOLDER_, keep: BACKUP_KEEP_,
+    lastCheck: props.getProperty('LAST_BACKUP_CHECK') || '',
     problem: props.getProperty('LAST_BACKUP_PROBLEM') || '', overdue: weekly && last.slice(0, 10) < oldest };
+}
+
+// Opens the newest backup and compares it with the live database. Read only: it never restores.
+function checkLatestBackup(adminToken) {
+  const session = requireAdminPin_(adminToken), prefix = 'Rota database backup ', files = backupFolder_().getFiles();
+  let newest = null;
+  while (files.hasNext()) {
+    const f = files.next(), name = f.getName();
+    if (name.indexOf(prefix) === 0 && (!newest || name > newest.name)) newest = { name: name, id: f.getId() };
+  }
+  if (!newest) throw new Error('There is no backup to test yet. Press Back up now first.');
+  const problems = [], sheets = [];
+  let official = null, book;
+  try { book = SpreadsheetApp.openById(newest.id); }
+  catch (err) { throw new Error('The newest backup (' + newest.name + ') could not be opened: ' + ((err && err.message) || err)); }
+  const rowsOf = sh => {
+    const values = sh.getDataRange().getValues(), headers = (values[0] || []).map(String);
+    return values.slice(1).filter(row => row.some(v => v !== '' && v !== null)).map(row => {
+      const obj = {}; headers.forEach((h, i) => obj[h] = normalizeCell_(row[i])); return obj;
+    });
+  };
+  const copy = {};
+  Object.keys(SHEETS).forEach(key => {
+    const sh = book.getSheetByName(SHEETS[key]), live = readObjects_(SHEETS[key]).length;
+    copy[key] = sh ? rowsOf(sh) : null;
+    sheets.push({ sheet: SHEETS[key], backup: sh ? copy[key].length : null, live: live });
+    if (!sh && live) problems.push('The sheet "' + SHEETS[key] + '" is missing from the backup.');
+    else if (sh && !copy[key].length && live && ['Teams', 'Consultants', 'AdminUsers', 'RotaVersions', 'RotaAssignments'].indexOf(key) !== -1)
+      problems.push('The sheet "' + SHEETS[key] + '" is empty in the backup.');
+  });
+  const period = (copy.RotaPeriods || []).find(p => p.Status === 'Active');
+  const version = (copy.RotaVersions || []).filter(v => v.Status === 'Official' && (!period || String(v.PeriodID) === String(period.PeriodID)))
+    .sort((a, b) => Number(b.AmendmentNo) - Number(a.AmendmentNo))[0];
+  if (!version) { if (getLatestVersion_()) problems.push('The backup has no official rota.'); }
+  else {
+    const found = {};
+    (copy.RotaAssignments || []).forEach(r => { if (r.VersionID === version.VersionID) found[Number(r.WeekNo)] = true; });
+    official = { amendmentNo: version.AmendmentNo, weeks: Number(version.Weeks || 52), weeksFound: Object.keys(found).length };
+    if (official.weeksFound < official.weeks) problems.push('The official rota in the backup has ' + official.weeksFound + ' of ' + official.weeks + ' weeks.');
+  }
+  const stamp = now_();
+  PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_CHECK', stamp + (problems.length ? ' - problems found' : ' - complete'));
+  appendAudit_(session, 'BACKUP_CHECKED', 'Database', newest.name, { problems: problems.length });
+  return { ok: !problems.length, name: newest.name, url: 'https://docs.google.com/spreadsheets/d/' + newest.id, checkedAt: stamp, official: official, sheets: sheets, problems: problems };
 }
 
 function createBackupNow(adminToken) {

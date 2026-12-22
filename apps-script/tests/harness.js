@@ -126,12 +126,14 @@ function createEnv(codeFile) {
       flush: () => {}
     },
     DriveApp: { getFileById: id => ({ getParents: () => ({ hasNext: () => false }), setTrashed: () => { sandbox.__trashed.push(id); },
-        makeCopy: (name, folder) => { if (sandbox.__copyFails === id) throw new Error('Simulated Drive failure'); folder.files.push({ name, source: id, trashed: false }); } }),
+        makeCopy: (name, folder) => { if (sandbox.__copyFails === id) throw new Error('Simulated Drive failure'); const copyId = 'COPY' + (++fileSeq);
+          if (files[id]) { const c = files[copyId] = new MockSpreadsheet(copyId); Object.keys(files[id].sheets || {}).forEach(n => { c.insertSheet(n).data = files[id].sheets[n].data.map(r => r.slice()); }); }
+          folder.files.push({ name, id: copyId, source: id, trashed: false }); } }),
       getFolderById: id => { const f = Object.values(sandbox.__folders).find(x => x.getId() === id); if (!f) throw new Error('not found'); return f; },
       getFoldersByName: n => { const f = sandbox.__folders[n]; let done = !f; return { hasNext: () => !done, next: () => { done = true; return f; } }; },
       createFolder: n => (sandbox.__folders[n] = { files: [], trashed: false, id: 'F' + (++fileSeq), getId() { return this.id; }, isTrashed() { return this.trashed; }, getFiles() {
         const list = this.files.filter(x => !x.trashed); let i = 0;
-        return { hasNext: () => i < list.length, next: () => { const x = list[i++]; return { getName: () => x.name, setTrashed: () => { x.trashed = true; } }; } }; } }),
+        return { hasNext: () => i < list.length, next: () => { const x = list[i++]; return { getName: () => x.name, getId: () => x.id, setTrashed: () => { x.trashed = true; } }; } }; } }),
       getRootFolder: () => ({ removeFile() {} }) },
     CacheService: { getScriptCache: () => cache },
     PropertiesService: { getScriptProperties: () => props },

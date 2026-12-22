@@ -94,11 +94,12 @@ class MockSpreadsheet {
   failWrites() { if (this.writeBudget-- <= 0) throw new Error('Simulated Sheets service failure'); }
   getId() { return this.id; }
   getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id; }
+  getName() { return this.name || 'CTU ROTA database'; }
   getSheetByName(n) { return this.sheets[n] || null; }
   insertSheet(n) { return (this.sheets[n] = new MockSheet(this, n)); }
 }
 
-function createEnv() {
+function createEnv(codeFile) {
   const files = {};
   let fileSeq = 0;
   const db = new MockSpreadsheet('DB');
@@ -144,7 +145,7 @@ function createEnv() {
   vm.runInContext(`{ const Real = Date; let now = Real.parse('2026-12-22T12:00:00+03:00');
     globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } };
     globalThis.__setNow = iso => { now = Real.parse(iso); }; }`, sandbox);
-  const code = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+  const code = fs.readFileSync(codeFile || path.join(__dirname, '..', 'Code.gs'), 'utf8');
   vm.runInContext(code + '\n;this.__HEADERS = HEADERS; this.__SHEETS = SHEETS;', sandbox, { filename: 'Code.gs' });
   return sandbox;
 }

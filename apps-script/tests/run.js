@@ -524,6 +524,31 @@ test('Website: shared week text says when inpatient is uncovered', () => {
   ['TCU: A', 'EMCU: UNCOVERED', 'Reserve: C', 'Inpatient: UNCOVERED', 'Amendment 4'].forEach(x => assert.ok(text.includes(x), x));
 });
 
+test('Staging: refuses a spreadsheet not named STAGING, and drops links to live files before any write', () => {
+  const path = require('path'), dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'staging-'));
+  require('child_process').execFileSync(process.execPath, [path.join(__dirname, '..', '..', 'tools', 'make-staging.js'), dir]);
+  const env = createEnv(path.join(dir, 'Code-staging.gs')), source = apiEnv(true);
+  Object.keys(source.__db.sheets).forEach(name => { env.__db.insertSheet(name).data = JSON.parse(JSON.stringify(source.__db.sheets[name].data)); });
+  const live = { getId: () => 'LIVEARCH', getSheetByName() { throw new Error('live archive touched'); }, insertSheet() { throw new Error('live archive touched'); } };
+  env.__files.LIVEARCH = live;
+  env.updateRow_('RotaPeriods', 'PeriodID', 'P1', { ArchiveSpreadsheetID: 'LIVEARCH', ArchiveSpreadsheetURL: 'u' });
+  env.updateSetting_('CurrentExportDocId', 'LIVEDOC');
+  const before = snapshot(env);
+  assert.match(api(env, 'getStartupPayload', []).error, /not named STAGING/);
+  assert.throws(() => env.runWeeklyBackup(), /not named STAGING/);
+  assert.strictEqual(snapshot(env), before);
+  env.__db.name = 'CTU ROTA STAGING';
+  const t = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
+  assert.strictEqual(env.getSetting_('CurrentExportDocId', 'x'), '');
+  publishSwap(env, t, findSwap(env, 40)); // archives the old version
+  const archive = env.readObjects_('RotaPeriods')[0].ArchiveSpreadsheetID;
+  assert.ok(archive && archive !== 'LIVEARCH');
+  assert.match(env.__files[archive].name, /STAGING/);
+  assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
+  assert.deepStrictEqual(Object.keys(env.__folders), ['CTU ROTA STAGING Backups']);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('Website: index.html and features.js never declare the same function', () => {
   const read = f => fs.readFileSync(require('path').join(__dirname, '..', '..', f), 'utf8');
   const names = f => new Set([...read(f).matchAll(/^(?:async )?function (\w+)/gm)].map(m => m[1]));

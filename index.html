@@ -705,7 +705,6 @@ function teamName(id){ const list = state.allTeams || state.teams || []; const t
 function activeTeams(){ return state.teams.filter(t=>t.Active==='Yes'); }
 function isMainAdmin(){ return !!(state.adminSession && state.adminSession.isMainAdmin); }
 function isTeamSubAdmin(){ return !!(state.adminSession && state.adminSession.role === 'TeamAdmin'); }
-function adminScopeText(){ const s=state.adminSession||{}; return s.isMainAdmin ? 'Main Admin · All teams' : `${s.name || 'Team Sub-admin'} · ${s.teamName || s.teamId || 'Assigned team'}`; }
 function allTeamOptions(currentTeamId='', includeBlank=false){ const list = (state.allTeams && state.allTeams.length ? state.allTeams : state.teams).filter(t=>t.Active==='Yes'); return (includeBlank?'<option value="">—</option>':'') + list.map(t=>`<option value="${esc(t.TeamID)}"${selAttr(t.TeamID,currentTeamId)}>${esc(t.TeamName)}</option>`).join(''); }
 // Left for good: off every list and name picker. The record stays, so finished weeks keep the name.
 function gone_(c){ const from=String(c.InactiveFrom||'').slice(0,10); return from?from<=todaySaudiISO_():String(c.CurrentStatus||'').trim().toLowerCase()==='inactive'; }
@@ -1515,7 +1514,8 @@ async function restoreVersion(id){
   const r=await adminCall('restoreRotaVersion',id,reason); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
 }
 async function deleteDraftVersion(id){
-  if(!(await confirmModal('Permanently delete this draft rota? This only works for draft versions.'))) return;
+  const draft=(state.rotaVersions||[]).find(v=>v.VersionID===id)||{}, leaving=/inactive from/i.test(draft.Reason||'');
+  if(!(await confirmModal(leaving?'Delete this draft? The person stays removed, and nobody covers their coming weeks until you make a new draft with Rearrange.':'Permanently delete this draft rota? This only works for draft versions.','Delete'))) return;
   const r=await adminCall('deleteDraftRota',id); toast(r.message); await refreshAdminState({auditChanged:true});
 }
 async function exportSpecificInfo(id){
@@ -2093,6 +2093,9 @@ function editorFirstWeek_(list){
 async function openRearrangeFromManual_(){
   const week=Number(qs('#editorWeekSelect')?.value||editorWeekNo||0);
   const team=String(qs('#editorTeamSelect')?.value||editorTeamId||'');
+  await openRearrange_(team,week);
+}
+async function openRearrange_(team,week){
   await openAdminPage('build');
   const teamControl=qs('#rearrangeTeam'), weekControl=qs('#rearrangeWeek');
   if(!teamControl){toast('Load the Admin page first.');return;}

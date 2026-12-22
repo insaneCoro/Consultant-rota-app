@@ -820,7 +820,7 @@ test('Public payload carries no consultant notes', () => {
 
 // ---- 3.13: the calculations behind the new screens (features.js) ----
 function featureFns() {
-  const ctx = { safeLocalGet: () => '', qs: () => null, window: {}, console };
+  const ctx = { esc: String, safeLocalGet: () => '', qs: () => null, window: {}, console };
   const noop = () => {};
   ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render', 'chip', 'renderAuditLog'].forEach(n => ctx[n] = noop);
   Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null, addEventListener: noop } });
@@ -1043,6 +1043,15 @@ test('Remove: finished weeks and the current one keep the name, coming weeks are
   assert.ok(now.filter(x => !early(x) && /,D$/.test(x)).every(x => /,Inactive,/.test(x)));
   const weeks = api(env, 'getLatestRotaView', []).result.weeks, name = env.readObjects_('Consultants').find(c => c.ConsultantID === 'D').Name, named = w => JSON.stringify(w.teams).includes(JSON.stringify(name));
   assert.deepStrictEqual(weeks.map(named), Array.from(new Set(was.map(x => x.slice(0, 10)))).sort().map(d => d < from));
+});
+
+test('Screens: the to-do list says when someone who left still has duties, unless a draft is waiting', () => {
+  const f = featureFns(), meta = { StartDate: '2027-01-03' }, info = { pendingLeave: 0, pendingSwaps: 0, backup: { lastBackupAt: 'x', weekly: true } };
+  const weeks = [1, 2, 3, 4].map(n => ({ weekNo: n, teams: [{ teamId: 'T', hasHiddenInactiveAssignments: n !== 4 }] })), left = f.leftDuties_(weeks, meta, '2027-01-12');
+  assert.deepStrictEqual(plain(left).map(x => x.weekNo), [2, 3], 'finished weeks do not count');
+  const item = plain(f.todoItems_(info, [], [], meta, '2027-01-12', left));
+  assert.strictEqual(item.length, 1); assert.match(item[0].text, /still has duties from Week 4/); assert.strictEqual(item[0].action, "openRearrange_('T',3)");
+  assert.ok(!plain(f.todoItems_(info, [{ Status: 'Draft' }], [], meta, '2027-01-12', left)).some(x => /left/.test(x.text)));
 });
 
 test('Screens: a new rota shows its dates and any gap or overlap with the current one', () => {

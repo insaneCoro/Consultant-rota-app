@@ -8,7 +8,7 @@
 const APP = {
   timezone: 'Asia/Riyadh',
   title: 'CTU ROTA',
-  version: '3.14.4'
+  version: '3.15.0'
 };
 
 const SHEETS = {
@@ -32,7 +32,7 @@ const HEADERS = {
   AdminUsers: ['UserID', 'Username', 'Name', 'PIN', 'PINHash', 'PINSalt', 'AuthVersion', 'Role', 'TeamID', 'Active', 'CreatedAt', 'UpdatedAt', 'LastLoginAt', 'Notes'],
   Teams: ['TeamID', 'TeamName', 'ColorHex', 'DisplayOrder', 'Active', 'CreatedAt', 'UpdatedAt', 'TeamType', 'SubTeamConfig', 'SubTeamFrom', 'OneConsultantPriority', 'SubTeamUntil', 'SubTeamResumeFrom'],
   Consultants: ['ConsultantID', 'Name', 'TeamID', 'CanOffDuty', 'ConsultantType', 'ColorHex', 'CurrentStatus', 'ActiveFrom', 'InactiveFrom', 'Notes', 'CreatedAt', 'UpdatedAt', 'SubTeamAssignment', 'SubTeamAssignmentFrom'],
-  LeaveRequests: ['LeaveID', 'ConsultantID', 'TeamID', 'StartDate', 'EndDate', 'Status', 'SubmittedAt', 'UserNote', 'AdminDecisionDate', 'AdminNote', 'ImpactStatus', 'ImpactSummary', 'SupersedesLeaveID', 'SupersededByLeaveID'],
+  LeaveRequests: ['LeaveID', 'ConsultantID', 'TeamID', 'StartDate', 'EndDate', 'Status', 'SubmittedAt', 'UserNote', 'AdminDecisionDate', 'AdminNote', 'ImpactStatus', 'ImpactSummary', 'SupersedesLeaveID', 'SupersededByLeaveID', 'ChangedFrom'],
   RotaPeriods: ['PeriodID', 'PeriodName', 'Status', 'StartDate', 'EndDate', 'Weeks', 'CreatedAt', 'CreatedBy', 'ActivatedAt', 'ArchivedAt', 'ArchiveSpreadsheetID', 'ArchiveSpreadsheetURL', 'Notes'],
   RotaVersions: ['VersionID', 'AmendmentNo', 'Status', 'Type', 'CreatedAt', 'CreatedBy', 'StartDate', 'EndDate', 'Weeks', 'EffectiveFrom', 'Reason', 'BasedOnVersionID', 'ExportDocId', 'ExportDocUrl', 'PeriodID', 'AssignmentStorage', 'ArchiveSheetName', 'AssignmentCount'],
   RotaAssignments: ['VersionID', 'WeekNo', 'WeekStart', 'WeekEnd', 'TeamID', 'AssignmentPlace', 'ConsultantID', 'Source', 'Notes', 'PeriodID'],
@@ -66,7 +66,7 @@ let REQUEST_SHEET_MEMO_ = null;
 // v3.12: while setupDatabase()'s "schema verified" cache flag is valid, per-request header
 // re-checks are skipped (one Sheets read saved per sheet per request). Safe Repair and
 // every release that changes columns (new cache key) force a full check again.
-const DB_READY_CACHE_KEY_ = 'dbReady_v3_13_swaps';
+const DB_READY_CACHE_KEY_ = 'dbReady_v3_15_leave';
 let REQUEST_SCHEMA_TRUSTED_ = null;
 function schemaTrusted_() {
   if (!REQUEST_SHEET_MEMO_) return false; // only inside an API request
@@ -211,7 +211,9 @@ const API_WHITELIST_ = {
   getAdminTodo: getAdminTodo,
   getVersionChanges: getVersionChanges,
   getLeaveSwapImpact: getLeaveSwapImpact,
-  getMySwaps: getMySwaps
+  getMySwaps: getMySwaps,
+  withdrawLeaveRequest: withdrawLeaveRequest,
+  withdrawSwapRequest: withdrawSwapRequest
 };
 
 function setupDatabase() {
@@ -672,7 +674,7 @@ function setupDatabaseAdmin(adminToken) {
   lock.waitLock(30000); resetReadMemo_();
   try {
     const cache = CacheService.getScriptCache();
-    ['dbReady', 'dbReady_v1_6', 'dbReady_v1_7', 'dbReady_v1_8', 'dbReady_v1_9', 'dbReady_v2_3_subteams', 'dbReady_v3_13_swaps'].forEach(k => cache.remove(k));
+    ['dbReady', 'dbReady_v1_6', 'dbReady_v1_7', 'dbReady_v1_8', 'dbReady_v1_9', 'dbReady_v2_3_subteams', 'dbReady_v3_13_swaps', DB_READY_CACHE_KEY_].forEach(k => cache.remove(k));
     const result = setupDatabase();
     const archiveSummary = assignmentStorageSummary_();
     warmPublicStartupCache_();
@@ -1328,6 +1330,17 @@ function consultantUnavailableForLeave_(c) {
   return !!inactiveFrom && inactiveFrom <= iso_(new Date());
 }
 
+// Mistakes a request can contain. Not a limit on how much leave anyone may take.
+function assertLeaveRequestAllowed_(consultantId, start, end, ownLeaveId) {
+  if (end < start) throw new Error('Leave end date cannot be before start date.');
+  if (end > addDays_(start, 365)) throw new Error('This request is longer than a year. Check the end date.');
+  const open = readObjects_(SHEETS.LeaveRequests).filter(l => ['pending', 'approved'].indexOf(normalizeStatus_(l.Status)) !== -1);
+  const clash = open.find(l => l.ConsultantID === consultantId && l.LeaveID !== ownLeaveId && datesOverlap_(toDate_(l.StartDate), toDate_(l.EndDate), start, end));
+  if (clash) throw new Error('There is already ' + (normalizeStatus_(clash.Status) === 'approved' ? 'approved leave' : 'a waiting request') + ' for ' +
+    dateOnlyNice_(clash.StartDate) + ' to ' + dateOnlyNice_(clash.EndDate) + '. ' + (normalizeStatus_(clash.Status) === 'approved' ? 'Ask the administrator to change it.' : 'Edit or withdraw that one instead.'));
+  if (!ownLeaveId && open.filter(l => normalizeStatus_(l.Status) === 'pending').length >= 50) throw new Error('Too many leave requests are waiting. Ask the administrator to review them first.');
+}
+
 function submitLeaveRequest(data) {
   setupDatabase();
   const lock = LockService.getDocumentLock();
@@ -1339,11 +1352,11 @@ function submitLeaveRequest(data) {
     if (consultantUnavailableForLeave_(consultant)) throw new Error('Inactive consultants cannot submit or edit leave requests. Contact the administrator if reactivated.');
     const start = toDate_(data.StartDate);
     const end = toDate_(data.EndDate);
-    if (end < start) throw new Error('Leave end date cannot be before start date.');
+    assertLeaveRequestAllowed_(consultantId, start, end, '');
     const candidate = {
       LeaveID: makeId_('L'), ConsultantID: consultant.ConsultantID, TeamID: consultant.TeamID,
       StartDate: iso_(start), EndDate: iso_(end), Status: 'Pending', SubmittedAt: now_(),
-      UserNote: data.Note || '', AdminDecisionDate: '', AdminNote: '', ImpactStatus: '', ImpactSummary: ''
+      UserNote: String(data.Note || '').slice(0, 500), AdminDecisionDate: '', AdminNote: '', ImpactStatus: '', ImpactSummary: ''
     };
     const precheck = analyzeLeaveCandidate_(candidate, { userMode: true });
     candidate.ImpactStatus = precheck.level || '';
@@ -1410,8 +1423,9 @@ function getLeaveRequestsForConsultant(consultantId) {
       EndDate: l.EndDate,
       Status: statusDisplay_(l.Status),
       SubmittedAt: l.SubmittedAt,
-      UserNote: l.UserNote || l.Note || '',
-      AdminNote: l.AdminNote || '',
+      // Anyone with the website address can call this, so the note itself is never sent.
+      HasNote: !!(l.UserNote || l.Note),
+      AdminNote: normalizeStatus_(l.Status) === 'rejected' ? l.AdminNote || '' : '',
       ImpactStatus: l.ImpactStatus || '',
       ImpactSummary: l.ImpactSummary || ''
     }));
@@ -1433,10 +1447,13 @@ function updateLeaveRequest(data) {
     if (leave.ConsultantID !== consultant.ConsultantID) throw new Error('This leave request does not belong to the selected consultant.');
     if (!['pending','rejected'].includes(normalizeStatus_(leave.Status))) throw new Error('Only pending or rejected leave requests can be edited. Approved leave is archived in Admin and cannot be edited by users.');
     const start = toDate_(data.StartDate), end = toDate_(data.EndDate);
-    if (end < start) throw new Error('Leave end date cannot be before start date.');
-    const candidate = { LeaveID: leave.LeaveID, ConsultantID: consultant.ConsultantID, TeamID: consultant.TeamID, StartDate: iso_(start), EndDate: iso_(end), Status: 'Pending', SubmittedAt: now_(), UserNote: data.Note || '', AdminDecisionDate: '', AdminNote: '', ImpactStatus: '', ImpactSummary: '' };
+    assertLeaveRequestAllowed_(consultantId, start, end, leaveId);
+    const candidate = { LeaveID: leave.LeaveID, ConsultantID: consultant.ConsultantID, TeamID: consultant.TeamID, StartDate: iso_(start), EndDate: iso_(end), Status: 'Pending', SubmittedAt: now_(), UserNote: String(data.Note || '').slice(0, 500) || leave.UserNote || '', AdminDecisionDate: '', AdminNote: '', ImpactStatus: '', ImpactSummary: '' };
     const precheck = analyzeLeaveCandidate_(candidate, { userMode: true });
-    updateRow_(SHEETS.LeaveRequests, 'LeaveID', leaveId, { TeamID: consultant.TeamID, StartDate: candidate.StartDate, EndDate: candidate.EndDate, Status: 'Pending', SubmittedAt: candidate.SubmittedAt, UserNote: candidate.UserNote, AdminDecisionDate: '', AdminNote: '', ImpactStatus: precheck.level || '', ImpactSummary: precheck.summary || '' });
+    // The dates the administrator may already have looked at, as "start to end".
+    const before = iso_(leave.StartDate) + ' to ' + iso_(leave.EndDate), first = normalizeStatus_(leave.Status) === 'pending' && String(leave.ChangedFrom || '') || before;
+    const changedFrom = first === candidate.StartDate + ' to ' + candidate.EndDate ? '' : first;
+    updateRow_(SHEETS.LeaveRequests, 'LeaveID', leaveId, { ChangedFrom: changedFrom, TeamID: consultant.TeamID, StartDate: candidate.StartDate, EndDate: candidate.EndDate, Status: 'Pending', SubmittedAt: candidate.SubmittedAt, UserNote: candidate.UserNote, AdminDecisionDate: '', AdminNote: '', ImpactStatus: precheck.level || '', ImpactSummary: precheck.summary || '' });
     appendAudit_({ name: consultant.Name, role: 'Consultant', teamId: consultant.TeamID }, 'LEAVE_UPDATED', 'LeaveRequest', leaveId, { startDate: candidate.StartDate, endDate: candidate.EndDate });
     return { ok: true, message: 'Leave request updated and returned to pending admin review.', precheck: precheck };
   } finally { lock.releaseLock(); }
@@ -1488,8 +1505,7 @@ function getLeaveOverlapStats_(leave) {
     if (l.TeamID !== leave.TeamID) return false;
     // Only compare against different consultants from the same team.
     if (l.ConsultantID === leave.ConsultantID) return false;
-    const status = normalizeStatus_(l.Status);
-    if (status === 'rejected' || status === 'cancelled') return false;
+    if (['pending', 'approved'].indexOf(normalizeStatus_(l.Status)) === -1) return false;
     return datesOverlap_(toDate_(l.StartDate), toDate_(l.EndDate), leaveStart, leaveEnd);
   });
   return {
@@ -1674,7 +1690,8 @@ function leaveStaffingOutlook_(simulation, latest, leave, fromWeekNo) {
   return { fromWeek: fromWeek, toWeek: toWeek, weeks: weeksOut, lines: lines };
 }
 
-function approveLeave(adminPin, leaveId, overrideReason) {
+// seen: the dates on the administrator's screen, { StartDate, EndDate }.
+function approveLeave(adminPin, leaveId, overrideReason, seen) {
   setupDatabase();
   const lock = LockService.getDocumentLock(); lock.waitLock(30000); resetReadMemo_();
   try {
@@ -1682,6 +1699,7 @@ function approveLeave(adminPin, leaveId, overrideReason) {
     if (!leave) throw new Error('Leave request was not found.');
     const session = requireLeaveAdmin_(adminPin, leave);
     if (normalizeStatus_(leave.Status) === 'approved') return { ok: true, message: 'This leave is already approved.' };
+    assertStillWaiting_(leave, seen);
     const latest = getLatestVersion_();
     const approvedPatch = { Status: 'Approved', AdminDecisionDate: now_(), AdminNote: overrideReason || leave.AdminNote || '' };
     if (!latest) {
@@ -1844,6 +1862,27 @@ function cancelApprovedLeave(adminPin, leaveId, note) {
   } finally { lock.releaseLock(); }
 }
 
+function assertStillWaiting_(leave, seen) {
+  if (normalizeStatus_(leave.Status) !== 'pending') throw new Error('This request is no longer waiting: it is ' + statusDisplay_(leave.Status) + '. Refresh the list.');
+  if (seen && (iso_(leave.StartDate) !== String(seen.StartDate).slice(0, 10) || iso_(leave.EndDate) !== String(seen.EndDate).slice(0, 10)))
+    throw new Error('The consultant changed the dates to ' + dateOnlyNice_(leave.StartDate) + ' to ' + dateOnlyNice_(leave.EndDate) + ' after you opened this list. Refresh and look again.');
+}
+
+function withdrawLeaveRequest(consultantId, leaveId) {
+  setupDatabase();
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30000); resetReadMemo_();
+  try {
+    const leave = readObjects_(SHEETS.LeaveRequests).find(l => l.LeaveID === String(leaveId || ''));
+    if (!leave || leave.ConsultantID !== String(consultantId || '')) throw new Error('Leave request was not found.');
+    assertStillWaiting_(leave, null);
+    updateRow_(SHEETS.LeaveRequests, 'LeaveID', leave.LeaveID, { Status: 'Withdrawn', AdminDecisionDate: now_() });
+    const consultant = findConsultant_(leave.ConsultantID);
+    appendAudit_({ name: consultant ? consultant.Name : leave.ConsultantID, role: 'Consultant', teamId: leave.TeamID }, 'LEAVE_WITHDRAWN', 'LeaveRequest', leave.LeaveID, { startDate: leave.StartDate, endDate: leave.EndDate });
+    return { ok: true, message: 'Leave request withdrawn.' };
+  } finally { lock.releaseLock(); }
+}
+
 function rejectLeave(adminPin, leaveId, note) {
   setupDatabase();
   const lock = LockService.getDocumentLock();
@@ -1852,6 +1891,7 @@ function rejectLeave(adminPin, leaveId, note) {
     const leave = readObjects_(SHEETS.LeaveRequests).find(l => l.LeaveID === leaveId);
     if (!leave) throw new Error('Leave request was not found.');
     const session = requireLeaveAdmin_(adminPin, leave);
+    assertStillWaiting_(leave, null);
     updateRow_(SHEETS.LeaveRequests, 'LeaveID', leaveId, { Status: 'Rejected', AdminDecisionDate: now_(), AdminNote: note || '' });
     appendAudit_(session, 'LEAVE_REJECTED', 'LeaveRequest', leaveId, { consultantId: leave.ConsultantID, teamId: leave.TeamID, note: note || '' });
     return { ok: true, message: 'Leave request rejected.' };
@@ -4266,6 +4306,7 @@ function statusDisplay_(status) {
   if (n === 'rejected') return 'Rejected';
   if (n === 'cancelled') return 'Cancelled';
   if (n === 'superseded') return 'Superseded';
+  if (n === 'withdrawn') return 'Withdrawn';
   return s;
 }
 
@@ -5074,8 +5115,11 @@ function getAdminTodo(adminToken) {
     const backup = getBackupStatus(adminToken); // also checks the sign-in
     const versionIds = {};
     getRotaVersions_().forEach(v => versionIds[v.VersionID] = true);
+    const waiting = readObjects_(SHEETS.LeaveRequests).filter(l => normalizeStatus_(l.Status) === 'pending');
+    const soon = iso_(addDays_(new Date(), 14));
     return {
-      pendingLeave: readObjects_(SHEETS.LeaveRequests).filter(l => normalizeStatus_(l.Status) === 'pending').length,
+      pendingLeave: waiting.length,
+      pendingLeaveSoon: waiting.filter(l => iso_(l.StartDate) <= soon).length,
       pendingSwaps: readObjects_(SHEETS.SwapRequests).filter(x => x.Status === 'Pending' || (x.Status === 'Drafted' && !versionIds[x.VersionID])).length,
       backup: backup
     };
@@ -5298,7 +5342,7 @@ function getMySwaps(consultantId) {
     .sort((a, b) => String(b.SubmittedAt).localeCompare(String(a.SubmittedAt))).slice(0, 10)
     .map(x => {
       const view = swapView_(x, consultants, versions), first = x.ConsultantAID === id;
-      return { with: first ? view.ConsultantBName : view.ConsultantAName, status: view.Status, sentAt: x.SubmittedAt,
+      return { id: x.SwapID, with: first ? view.ConsultantBName : view.ConsultantAName, status: view.Status, sentAt: x.SubmittedAt,
         weeks: swapDuties_(x).map(d => ({ weekNo: d.week, from: first ? d.a : d.b, to: first ? d.b : d.a })) };
     });
 }
@@ -5434,6 +5478,19 @@ function createSwapDraft(adminToken, swapId) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function withdrawSwapRequest(consultantId, swapId) {
+  setupDatabase();
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30000); resetReadMemo_();
+  try {
+    const swap = findPendingSwap_(swapId), id = String(consultantId || ''), person = consultantMap_()[id];
+    if (!person || [swap.ConsultantAID, swap.ConsultantBID].indexOf(id) === -1) throw new Error('Swap request was not found.');
+    updateRow_(SHEETS.SwapRequests, 'SwapID', swapId, { Status: 'Withdrawn', DecidedAt: now_(), DecidedBy: person.Name });
+    appendAudit_({ name: person.Name, role: 'Consultant', teamId: person.TeamID }, 'SWAP_WITHDRAWN', 'SwapRequest', swapId, {});
+    return { ok: true, message: 'Swap request withdrawn. The rota is unchanged.' };
+  } finally { lock.releaseLock(); }
 }
 
 function rejectSwap(adminToken, swapId) {

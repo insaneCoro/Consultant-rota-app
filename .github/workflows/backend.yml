@@ -1,0 +1,29 @@
+# Checks or deploys the Google Apps Script backend. Only starts by hand, only from main.
+name: Backend
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: check only reads; deploy updates the live backend
+        type: choice
+        options: [check, deploy]
+        default: check
+permissions:
+  contents: read
+concurrency: backend
+jobs:
+  backend:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Offline tests
+        run: TZ=Asia/Riyadh node apps-script/tests/run.js
+      - name: Backend
+        run: node tools/deploy-backend.js "$ACTION"
+        env:
+          ACTION: ${{ inputs.action }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}

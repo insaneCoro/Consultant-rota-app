@@ -741,6 +741,28 @@ test('History: a version lists what it changed, also after it was archived', () 
   assert.strictEqual(api(env, 'getVersionChanges', [t, 'V2']).result.comparable, false);
 });
 
+test('Deploy: a saved start page from an older version is not served', () => {
+  const { env } = signedIn(), cache = env.CacheService.getScriptCache();
+  const old = env.buildAndCachePublicStartupPayload_(); old.app = Object.assign({}, old.app, { version: '3.13.0-rc1' });
+  env.putCachedJsonChunks_('publicStartupPayload_v3_13', old, 600); // the key 3.13 used
+  assert.ok(cache.get('publicStartupPayload_v3_13_meta'));
+  env.invalidatePublicStartupCache_();
+  assert.strictEqual(api(env, 'getStartupPayload', []).result.app.version, env.APP ? env.APP.version : api(env, 'getStartupPayload', []).result.app.version);
+  assert.notStrictEqual(api(env, 'getStartupPayload', []).result.app.version, '3.13.0-rc1');
+});
+
+test('Deploy tool: reads both sign-in formats, replaces only the Code file, needs the web app settings', () => {
+  const d = require('../../tools/deploy-backend.js'), want = { client_id: 'i', client_secret: 's', refresh_token: 'r' };
+  assert.deepStrictEqual(d.readSignIn(JSON.stringify({ tokens: { default: want } })), want);
+  assert.deepStrictEqual(d.readSignIn(JSON.stringify({ token: { refresh_token: 'r' }, oauth2ClientSettings: { clientId: 'i', clientSecret: 's' } })), want);
+  assert.throws(() => d.readSignIn('{"tokens"'), /not complete JSON/);
+  const files = [{ name: 'appsscript', type: 'JSON', source: '{"webapp":{"access":"ANYONE_ANONYMOUS","executeAs":"USER_DEPLOYING"}}' }, { name: 'Code', type: 'SERVER_JS', source: 'old' }, { name: 'Index', type: 'HTML', source: 'x' }];
+  assert.deepStrictEqual(d.withNewCode(files, 'new').map(f => f.source), [files[0].source, 'new', 'x']);
+  assert.throws(() => d.withNewCode([files[0]], 'new'), /one script file named Code/);
+  d.checkManifest(files);
+  assert.throws(() => d.checkManifest([{ name: 'appsscript', source: '{}' }]), /Nothing was changed/);
+});
+
 test('Public payload carries no consultant notes', () => {
   const env = apiEnv(true);
   env.updateRow_('Consultants', 'ConsultantID', 'A', { Notes: 'private remark' });

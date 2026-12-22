@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.0">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.0">
   <style>
-    :root{
+    :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
       --brand:#001B3D; --brand-2:#1c2a45; --forest:#1f4d3a; --forest-2:#163b2c; --gold:#c28e2c; --gold-soft:#f3e3bd;
       --ok:#0f7a4d; --ok-bg:#e3f6ec; --warn:#946208; --warn-bg:#fdf1dc; --bad:#b3261e; --bad-bg:#fbe9e7; --blue:#2457a6; --blue-bg:#e7eefc;
@@ -230,8 +230,16 @@
     .duties{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:10px}
     .duty>span{display:block;font-size:11px;font-weight:700;color:var(--muted)}.duty .namechip{margin:4px 6px 0 0;padding:3px 9px}.duty .dangerText{font-size:13px}
     .teamLine{display:flex;align-items:center;gap:7px;font-weight:800;font-size:13px;margin-top:12px}.teamLine i{width:10px;height:10px;border-radius:3px;box-shadow:0 0 0 1px var(--line)}
-    .weekRow{border-top:1px solid var(--line);padding:12px 0}.weekRow:last-child{padding-bottom:0}
-    .weekHead,.weekRow summary{display:flex;align-items:center;gap:8px;font-size:14px}.weekRow summary{cursor:pointer;list-style:none;min-height:28px}.weekRow summary::-webkit-details-marker{display:none}
+    .weekRow{border:1px solid var(--line);border-radius:var(--radius-md);background:var(--week-bg);margin-top:14px;overflow:hidden;padding-bottom:12px}
+    details.weekRow:not([open]){padding-bottom:0}
+    .weekRow>.duties,.weekRow>.teamLine,.weekRow>.teamblock{margin-left:14px;margin-right:14px}
+    .weekHead,.weekRow summary{display:flex;align-items:center;gap:8px;font-size:15px;min-height:44px;padding:6px 14px;background:var(--week-head)}
+    .weekRow summary{cursor:pointer;list-style:none}.weekRow summary::-webkit-details-marker{display:none}
+    .weekHead .weekTags:empty{display:none}.weekHead .weekNo{margin-left:auto}
+    /* Names in the week boxes: plain text with a colour dot, so the dates and posts stand out. */
+    .weekRow .duty .namechip{background:none!important;color:var(--ink)!important;box-shadow:none;padding:2px 0;margin:2px 14px 0 0;font-size:14px;font-weight:700}
+    .weekRow .duty .namechip::before{content:'';width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px var(--dot-ring);margin-right:7px;flex:none}
+    .weekRow .duty .namechip.mine{background:var(--gold-soft)!important;outline:0;padding:2px 9px;margin-left:-9px}
     .weekRow summary::after{content:'';width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);flex:none;margin:0 4px}.weekRow[open] summary::after{transform:rotate(-135deg)}
     .weekNo{font-size:12px;color:var(--muted)}.weekHead b,.weekNo,.weekTags .pill{white-space:nowrap}.weekRow summary b{white-space:nowrap}.weekTags{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end}.pill.mineTag{background:var(--gold-soft);color:var(--ink)}
     .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--bg-alt);border:1px solid var(--line);border-radius:var(--radius-md);padding:3px;margin-bottom:12px}
@@ -262,7 +270,7 @@
     .myRow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
     .shareText{width:100%;box-sizing:border-box;font-family:inherit;font-size:13px}
   /* Dark mode: colours only. Buttons keep their own colours; text and surfaces change. */
-    html[data-theme="dark"]{color-scheme:dark;--bg:#0b1220;--bg-alt:#111a2b;--card:#141e30;--ink:#e6ebf4;--muted:#a0aec2;--line:#2a374d;--brand:#2b4f86;--brand-2:#7fa3da;--gold-soft:#3d3420;
+    html[data-theme="dark"]{color-scheme:dark;--week-bg:#1a263b;--week-head:#2a3b58;--dot-ring:rgba(255,255,255,.55);--bg:#0b1220;--bg-alt:#111a2b;--card:#141e30;--ink:#e6ebf4;--muted:#a0aec2;--line:#2a374d;--brand:#2b4f86;--brand-2:#7fa3da;--gold-soft:#3d3420;
       --ok-bg:#123527;--warn-bg:#3a2c10;--bad-bg:#421a18;--blue-bg:#1a2c4c;--shadow-card:0 1px 2px rgba(0,0,0,.4);--shadow-pop:0 16px 40px -10px rgba(0,0,0,.7)}
     html[data-theme="dark"] nav,html[data-theme="dark"] .modalCard,html[data-theme="dark"] .loadingBox,html[data-theme="dark"] .errorBox,html[data-theme="dark"] .adminPanel summary,html[data-theme="dark"] .adminTable tr,html[data-theme="dark"] .compactTable th:first-child,html[data-theme="dark"] .compactTable td:first-child{background:var(--card)}
     html[data-theme="dark"] nav button{color:#a0aec2}
@@ -391,7 +399,7 @@ function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, s => ({'&
 function selAttr(a,b){ return String(a||'')===String(b||'') ? ' selected' : ''; }
 function cleanColor(v, fallback='#64748b'){ const s=String(v||'').trim(); return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback; }
 function contrastColor(hex){ hex=cleanColor(hex).replace('#',''); const r=parseInt(hex.slice(0,2),16), g=parseInt(hex.slice(2,4),16), b=parseInt(hex.slice(4,6),16); return ((r*299+g*587+b*114)/1000)>160 ? '#111827' : '#ffffff'; }
-function chip(person){ const name=typeof person==='string'?person:(person.name||''); const color=cleanColor(typeof person==='string'?'#64748b':person.color); return `<span class="namechip" style="background:${esc(color)};color:${contrastColor(color)}">${esc(name)}</span>`; }
+function chip(person){ const name=typeof person==='string'?person:(person.name||''); const color=cleanColor(typeof person==='string'?'#64748b':person.color); return `<span class="namechip" style="--c:${esc(color)};background:${esc(color)};color:${contrastColor(color)}">${esc(name)}</span>`; }
 function teamBadge(t){ const color=cleanColor(t.teamColor || t.ColorHex || '#0f172a','#0f172a'); return `<span class="teamName" style="background:${esc(color)};color:${contrastColor(color)}">${esc(t.teamName || t.TeamName)}</span>`; }
 function tintBg_(hex, alpha){ const c=cleanColor(hex).replace('#',''); const r=parseInt(c.slice(0,2),16), g=parseInt(c.slice(2,4),16), b=parseInt(c.slice(4,6),16); return `rgba(${r},${g},${b},${alpha})`; }
 function toast(msg){ const t=qs('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast.timer); toast.timer=setTimeout(()=>t.style.display='none',Math.max(3500,String(msg||'').length*60)); }

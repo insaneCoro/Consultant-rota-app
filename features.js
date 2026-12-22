@@ -628,12 +628,23 @@ async function loadTodo_() {
 async function openSwaps() { insightsSection = 'swaps'; await showTab('insights'); }
 
 // ---------- History in plain language (main admin) ----------
+// The first Sunday of the rota a history entry belongs to, or '' when that is not certain.
+function rotaStartFor_(x) {
+  const versions = state.rotaVersions || [], own = versions.find(v => v.VersionID === x.TargetID);
+  const day = String(x.Timestamp || '').slice(0, 10);
+  const starts = own ? [own] : versions.filter(v => day && String(v.CreatedAt || '').slice(0, 10) <= day);
+  const found = Array.from(new Set(starts.map(v => String(v.StartDate || '').slice(0, 10)).filter(Boolean)));
+  return found.length === 1 ? found[0] : '';
+}
 function auditSentence_(x) {
   let d = {}; try { d = JSON.parse(x.Details || '{}') || {}; } catch (e) { /* plain text or cut short */ }
   const who = d.consultantId ? consultantName(d.consultantId) : d.name || '', team = d.teamId ? teamName(d.teamId) : '';
-  const amend = d.amendmentNo ? ' (Amendment ' + d.amendmentNo + ')' : '', why = d.reason ? '. Reason: ' + d.reason : '';
+  const amend = d.amendmentNo ? ' (Amendment ' + d.amendmentNo + ')' : '', start = rotaStartFor_(x), why = d.reason ? '. Reason: ' + reasonText_(d.reason, start) : '';
   // Entries from before 3.14.3 hold only the number counted from the start of the rota.
-  const week = (start, no) => start ? 'Week ' + calendarWeekNo_(start, 1) + ' (' + shortDate_(start) + ')' : 'Week ' + no + ' of the rota';
+  const week = (saved, no) => {
+    const sunday = saved || (start && Number(no) && addDaysISO_(start, 7 * (Number(no) - 1)));
+    return sunday ? 'Week ' + calendarWeekNo_(sunday, 1) + ' (' + shortDate_(sunday) + ')' : 'Week ' + no + ' of the rota';
+  };
   const swap = 'a swap' + (d.weekA ? ' for ' + week(d.weekStartA, d.weekA) + (d.weekB ? ' and ' + week(d.weekStartB, d.weekB) : '') : '');
   const text = {
     ADMIN_LOGIN: 'signed in', ADMIN_LOGOUT: 'signed out', ADMIN_PIN_CHANGED: 'changed the admin PIN',
@@ -666,7 +677,7 @@ async function showVersionChanges(versionId) {
   const weeks = {}; r.changes.forEach(c => (weeks[c.weekNo] = weeks[c.weekNo] || []).push(c));
   const body = !r.comparable ? `<p>${esc(r.message)}</p>` : !r.changes.length ? '<p>No duties changed.</p>'
     : `<div class="modalScroll">${Object.keys(weeks).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${calendarWeekNo_(weeks[w][0].weekStart, 1)} · ${esc(shortDate_(weeks[w][0].weekStart))}</b>${weeks[w].map(c => `<div class="small">${esc(c.consultant)} moved from ${esc(duty(c.from))} to <b>${esc(duty(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
-  const overlay = openModal_(`<h3>Amendment ${esc(r.amendmentNo)}</h3><p>${r.reason ? 'Because: ' + esc(r.reason) : esc(r.type)}</p>${body}<div class="modalActions"><button class="btn secondary" data-act="close">Close</button></div>`);
+  const overlay = openModal_(`<h3>Amendment ${esc(r.amendmentNo)}</h3><p>${r.reason ? 'Because: ' + esc(reasonText_(r.reason, ((state.rotaVersions || []).find(v => v.VersionID === versionId) || {}).StartDate)) : esc(r.type)}</p>${body}<div class="modalActions"><button class="btn secondary" data-act="close">Close</button></div>`);
   overlay.addEventListener('click', e => { if (e.target === overlay || e.target.getAttribute('data-act') === 'close') overlay.remove(); });
 }
 

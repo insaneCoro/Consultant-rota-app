@@ -1411,7 +1411,7 @@ function renderVersionsList(){
     const canRestore = v.Status === 'Archived';
     const canVoid = v.Status !== 'Voided' && v.Status !== 'Draft';
     const canDeleteDraft = v.Status === 'Draft';
-    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(v.Reason || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn secondary" onclick="compareDraft('${esc(v.VersionID)}')">See changes</button>`:''}${!canPublishDraft&&v.BasedOnVersionID?`<button class="btn secondary" onclick="showVersionChanges('${esc(v.VersionID)}')">What changed</button>`:''}${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
+    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(reasonText_(v.Reason,v.StartDate) || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn secondary" onclick="compareDraft('${esc(v.VersionID)}')">See changes</button>`:''}${!canPublishDraft&&v.BasedOnVersionID?`<button class="btn secondary" onclick="showVersionChanges('${esc(v.VersionID)}')">What changed</button>`:''}${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
   }).join('')}</table></div>`;
 }
 async function publishDraftVersion(id){
@@ -2022,6 +2022,17 @@ function conflictText_(c){
   const w=Number(c.WeekNo);
   return String(c.Message||'-').replace(/consecutive Weeks \d+ and \d+/,()=>`consecutive Weeks ${weekNum_(w-1)} and ${weekNum_(w)}`);
 }
+// Reasons the app wrote before 3.14.3 hold rota numbers without a date. Show calendar numbers with the
+// date; the saved text stays as it is. Words typed by people are left alone.
+function reasonText_(reason,startISO){
+  const name=n=>{ const d=weekStartISO_(startISO,Number(n)); return `Week ${calendarWeekNo_(startISO,n)} (${dmy_(d)})`; };
+  const text=String(reason||'');
+  if(!startISO) return text;
+  return text.replace(/^(Draft generated for .* from )Week (\d+)(?=; other teams unchanged)/,(m,a,n)=>a+name(n))
+    .replace(/^Manual week (\d+) rota edit(?= with subsequent rota recalculation)/,(m,n)=>'Manual edit of '+name(n))
+    .replace(/^(Swap: .* \/ .* in )Week (\d+)(?: and (\d+))?(?= \||$)/,(m,a,n,k)=>a+name(n)+(k?' and '+name(k):''));
+}
+function dmy_(iso){ return new Date(iso+'T12:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}); }
 function weekStartISO_(startISO,weekNo){
   if(!startISO || !weekNo)return '';
   const d=new Date(String(startISO).slice(0,10)+'T12:00:00');

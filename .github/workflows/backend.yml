@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: check only reads; deploy updates the live backend
+        description: check only reads; deploy updates the live backend; calendar updates the separate calendar helper
         type: choice
-        options: [check, deploy]
+        options: [check, deploy, calendar]
         default: check
 permissions:
   contents: read
@@ -21,7 +21,13 @@ jobs:
           fetch-depth: 0
       - name: Offline tests
         run: TZ=Asia/Riyadh node apps-script/tests/run.js
+      - name: Calendar helper
+        if: inputs.action == 'calendar'
+        run: node tools/deploy-calendar.js
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
       - name: Backend
+        if: inputs.action != 'calendar'
         run: node tools/deploy-backend.js "$ACTION"
         env:
           ACTION: ${{ inputs.action }}

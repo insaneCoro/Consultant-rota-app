@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.15.0">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.0">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.0">
+  <link rel="manifest" href="manifest.webmanifest?v=3.15.1">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.1">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -264,6 +264,7 @@
     @media(max-width:359px){.dateRow{grid-template-columns:minmax(0,1fr)}}
     .reqRow{padding:13px 0;border-top:1px solid var(--line);display:grid;gap:4px;line-height:1.45}.reqRow .btns{margin-top:8px}.reqTop{display:flex;justify-content:space-between;align-items:center;gap:10px}.reqTop .pill{margin:0;flex:none}
     .cardTop+.reqRow,.card>h2+.reqRow,.fold>.reqRow:nth-child(2){border-top:0}
+    a.btn{display:inline-block;text-decoration:none;box-sizing:border-box}
     .btns.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.btns.three .btn{padding-left:6px;padding-right:6px}
     details.fold{border-top:1px solid var(--line);margin-top:6px}details.fold>summary,.foldCard>summary,.person>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;min-height:48px}
     details.fold>summary{font-size:13.5px;font-weight:700;color:var(--muted)}.foldCard>summary{font-weight:800;margin:-8px 0}
@@ -318,7 +319,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.0" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.1" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -428,7 +429,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.15.0',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.15.1',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -2251,6 +2252,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.15.0" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.15.1" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

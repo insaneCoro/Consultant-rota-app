@@ -1032,6 +1032,112 @@ test('Screens: the to-do list warns before the rota ends and about leave that st
   assert.ok(!items('2027-05-08', [{ Status: 'Draft', EndDate: '2028-07-01' }]).some(x => /rota ends/.test(x)));
 });
 
+// ---------- calendar helper (its own Apps Script project) ----------
+function calendarWorld(rota, today) {
+  const w = { rota, now: Date.parse(today + 'T09:00:00+03:00'), cals: {}, props: {}, triggers: [], writes: [], fail: null, slow: 0, n: 0, reads: 0 };
+  const answer = (code, body) => ({ getResponseCode: () => code, getContentText: () => body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body) });
+  const google = (url, o) => {
+    const u = new URL(url), [id, kind, event] = u.pathname.split('/calendars')[1].split('/').slice(1).map(decodeURIComponent), body = o.payload && JSON.parse(o.payload), m = o.method;
+    w.now += w.slow;
+    const bad = w.fail && w.fail(m, kind); if (bad) return answer(bad[0], { error: { message: bad[1], errors: [{ reason: bad[1] }] } });
+    if (m !== 'get') w.writes.push([m, id ? (w.cals[id] || {}).summary : 'calendar', kind || '', event || (body && body.start && body.start.date) || ''].join(' ').trim());
+    if (!id) { const c = 'c' + (++w.n) + '@group.calendar.google.com'; w.cals[c] = { summary: body.summary, events: {}, acl: [] }; return answer(200, { id: c }); }
+    const cal = w.cals[id]; if (!cal) return answer(404, { error: { message: 'Not Found' } });
+    if (!kind) { Object.assign(cal, body); return answer(200, {}); }
+    if (kind === 'acl') { cal.acl.push(body); return answer(200, {}); }
+    if (m === 'get') {
+      const from = Date.parse(u.searchParams.get('timeMin')), all = Object.values(cal.events).filter(e => Date.parse(e.end.date + 'T00:00:00+03:00') > from), at = Number(u.searchParams.get('pageToken') || 0);
+      return answer(200, { items: all.slice(at, at + 20), nextPageToken: all.length > at + 20 ? String(at + 20) : undefined });
+    }
+    if (m === 'delete') { if (!cal.events[event]) return answer(410, {}); delete cal.events[event]; return answer(204); }
+    const e = event || 'e' + (++w.n); cal.events[e] = Object.assign({ id: e }, body); return answer(200, { id: e });
+  };
+  const ctx = {
+    console, Logger: { log: x => { w.log = x; } }, JSON, Object, Array,
+    Date: class extends Date { constructor(...a) { if (a.length) super(...a); else super(w.now); } static now() { return w.now; } },
+    ScriptApp: { getOAuthToken: () => 't', getProjectTriggers: () => w.triggers.slice(), deleteTrigger: t => w.triggers.splice(w.triggers.indexOf(t), 1),
+      newTrigger: f => ({ timeBased: () => ({ everyHours: () => ({ create: () => w.triggers.push({ getHandlerFunction: () => f }) }) }) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => k in w.props ? w.props[k] : null, getProperties: () => Object.assign({}, w.props), setProperty: (k, v) => { w.props[k] = v; }, setProperties: o => Object.assign(w.props, o), deleteProperty: k => { delete w.props[k]; } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    Utilities: { formatDate: (d, z, f) => f === 'yyyy-MM-dd' ? new Date(d.getTime() + 3 * 3600e3).toISOString().slice(0, 10) : 'time', computeDigest: (a, t) => t, base64Encode: t => require('crypto').createHash('sha256').update(t).digest('base64'), DigestAlgorithm: {}, Charset: {} },
+    ContentService: { MimeType: {}, createTextOutput: t => ({ setMimeType: () => t }) },
+    HtmlService: { createHtmlOutput: t => ({ setTitle: () => ({ addMetaTag: () => t }) }) },
+    UrlFetchApp: { fetch: (url, o) => { if (url.includes('script.google.com')) { w.reads++; return answer(w.rota ? 200 : 500, w.rota ? { ok: true, result: w.rota } : '<html>'); } return google(url, o); } }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', 'calendar', 'Calendar.gs'), 'utf8'), ctx);
+  w.run = () => { w.writes = []; return ctx.update_(); }; w.ctx = ctx;
+  w.show = name => { const c = Object.values(w.cals).find(x => x.summary === 'CTU Rota – Dr ' + name); if (!c) throw new Error('No calendar for ' + name); return Object.values(c.events).map(e => e.start.date + ' ' + e.summary).sort(); };
+  return w;
+}
+// Four weeks, three people; the letters say who is on Team, OPD and Leave.
+const smallRota = (weeks, start) => ({ meta: { StartDate: start || '2027-01-03' }, weeks: weeks.map((x, i) => {
+  const p = l => l.split('').map(c => ({ id: c, name: 'Dr ' + c }));
+  return { weekNo: i + 1, teams: [{ teamName: 'Med', subTeamNames: [], Team: p(x[0]), OPD: p(x[1]), 'Off-duty': [], Reserve: [], Leave: p(x[2] || '') }] };
+}) });
+
+test('Calendar: leave approved later replaces only the weeks that moved', () => {
+  const w = calendarWorld(smallRota([['AB', 'C'], ['BC', 'A'], ['AC', 'B'], ['AB', 'C']]), '2027-01-12');
+  assert.strictEqual(w.run().finished, true);
+  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD', '2027-01-17 Inpatient', '2027-01-24 Inpatient'], 'the finished week is not added');
+  assert.strictEqual(Object.values(w.cals).length, 3);
+  Object.values(w.cals).forEach(c => assert.deepStrictEqual(plain(c.acl), [{ role: 'reader', scope: { type: 'default' } }]));
+  const e = Object.values(Object.values(w.cals)[0].events)[0];
+  assert.deepStrictEqual([e.end.date, e.transparency, plain(e.reminders.overrides)], ['2027-01-17', 'transparent', []]);
+  assert.strictEqual(w.run().unchanged, true); assert.deepStrictEqual(w.writes, []);
+  w.rota = smallRota([['AB', 'C'], ['BC', 'A'], ['BC', '', 'A'], ['AB', 'C']]);
+  w.run();
+  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD', '2027-01-17 Leave', '2027-01-24 Inpatient']);
+  assert.deepStrictEqual(w.show('B')[1], '2027-01-17 Inpatient');
+  assert.strictEqual(w.writes.length, 2, 'A and B only: ' + w.writes);
+});
+
+test('Calendar: finished weeks stay, a new rota does not remove the end of the old one', () => {
+  const w = calendarWorld(smallRota([['AB', 'C'], ['BC', 'A'], ['AC', 'B']]), '2027-01-04'); w.run();
+  w.now = Date.parse('2027-01-19T09:00:00+03:00'); w.rota = smallRota([['A', 'B', 'C'], ['B', 'C', 'A']], '2027-01-24'); w.run();
+  assert.deepStrictEqual(w.show('A'), ['2027-01-03 Inpatient', '2027-01-10 OPD', '2027-01-17 Inpatient', '2027-01-24 Inpatient', '2027-01-31 Leave']);
+  w.rota = smallRota([['B', 'C']], '2027-01-24'); w.run();
+  assert.strictEqual(w.show('A').length, 3, 'someone who left loses only the coming weeks');
+});
+
+test('Calendar: a broken answer changes nothing, and only a day of failures is reported', () => {
+  const w = calendarWorld(smallRota([['AB', 'C'], ['BC', 'A']]), '2027-01-04'); w.ctx.setup();
+  assert.strictEqual(w.triggers.length, 1); w.ctx.setup(); assert.strictEqual(w.triggers.length, 1, 'one hourly run, however often setup is used');
+  const before = JSON.stringify(w.cals);
+  w.rota = null; w.now += 3600e3; w.ctx.hourlyUpdate();
+  w.rota = { meta: { StartDate: '2027-01-03' }, weeks: [] }; w.ctx.hourlyUpdate();
+  assert.strictEqual(JSON.stringify(w.cals), before);
+  w.now += 25 * 3600e3; assert.throws(() => w.ctx.hourlyUpdate(), /could not be read/);
+});
+
+test('Calendar: limits, slow runs, hand edits and deleted calendars are put right by later runs', () => {
+  const rota = smallRota(Array.from({ length: 30 }, (x, i) => i % 2 ? ['AB', 'C'] : ['BC', 'A'])), want = calendarWorld(rota, '2027-01-04'); want.run();
+  const same = w => ['A', 'B', 'C'].forEach(x => assert.deepStrictEqual(w.show(x), want.show(x), x));
+  const w = calendarWorld(rota, '2027-01-04'); let calls = 0, runs = 0;
+  w.fail = m => m === 'post' && ++calls % 25 === 0 ? [403, 'rateLimitExceeded'] : null;
+  while (!w.run().finished && runs < 20) runs++;
+  assert.ok(runs > 1 && runs < 20); same(w); assert.strictEqual(Object.keys(w.cals).length, 3);
+  const s = calendarWorld(rota, '2027-01-04'); s.slow = 10000; runs = 0;
+  while (!s.run().finished && runs < 20) { runs++; assert.ok(s.writes.length <= 26); }
+  assert.ok(runs > 1 && runs < 20); same(s); s.slow = 0;
+  const ids = Object.keys(s.cals), events = s.cals[ids[0]].events, first = Object.keys(events);
+  events.copy = Object.assign({}, events[first[0]], { id: 'copy' }); events[first[1]].summary = 'typed over'; delete events[first[2]]; delete s.cals[ids[1]];
+  assert.strictEqual(s.run().unchanged, true); s.now += 24 * 3600e3; s.run(); same(s);
+  s.fail = () => [403, 'forbidden']; s.now += 24 * 3600e3; assert.throws(() => s.run(), /403/);
+});
+
+test('Calendar: links name each consultant once, and names cannot break the page', () => {
+  const rota = smallRota([['AB', 'C']]); rota.weeks[0].teams[0].Team[0].name = 'Dr <b>"A"'; rota.weeks[0].teams[0].OPD.push({ id: '', name: 'Outside' });
+  const w = calendarWorld(rota, '2027-01-04'); w.run();
+  const json = JSON.parse(w.ctx.doGet({ parameter: { format: 'json' } })), page = w.ctx.doGet({ parameter: {} }), f = featureFns();
+  assert.deepStrictEqual(Object.keys(json.calendars).sort(), ['A', 'B', 'C']);
+  assert.ok(!page.includes('<b>')); assert.ok(!page.includes('Outside'));
+  const links = w.ctx.links_(json.calendars.B);
+  assert.deepStrictEqual([links.iphone, links.android], [f.calendarLink_(json.calendars.B, true), f.calendarLink_(json.calendars.B, false)]);
+  const live = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8').match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/)[0];
+  assert.strictEqual(vm.runInContext('ROTA_URL', w.ctx), live);
+});
+
 // Optional "1/4": every fourth test, so four processes together run them all exactly once.
 const part = (process.argv[2] || '1/1').split('/').map(Number);
 if (!(part[0] >= 1 && part[0] <= part[1])) throw new Error('Use a part such as 1/4');

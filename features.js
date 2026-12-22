@@ -457,6 +457,36 @@ function downloadMyCalendar() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+// ---------- Calendar that updates itself ----------
+// Address of the calendar helper (apps-script/calendar). While it is empty, the calendar file is offered instead.
+const CALENDAR_HELPER_URL = '';
+let calendarIds = null, calendarIdsLoading = false;
+// Consultants whose calendar is ready. Asked once per visit, only when My weeks is open.
+async function loadCalendarIds_() {
+  if (!CALENDAR_HELPER_URL || calendarIds || calendarIdsLoading) return;
+  calendarIdsLoading = true;
+  try {
+    const r = await (await fetch(CALENDAR_HELPER_URL + '?format=json')).json();
+    if (r && r.ok) { calendarIds = r.calendars || {}; if (currentTab === 'rota' && myScheduleOpen) renderRota(); }
+  } catch (e) { /* the calendar file is still offered */ }
+  finally { calendarIdsLoading = false; }
+}
+function myCalendarId_() { return (calendarIds && calendarIds[myScheduleId]) || ''; }
+function calendarLink_(calendarId, apple) {
+  const id = encodeURIComponent(calendarId);
+  return apple ? 'webcal://calendar.google.com/calendar/ical/' + id + '/public/basic.ics' : 'https://calendar.google.com/calendar/render?cid=' + id;
+}
+function appleDevice_() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
+function calendarHtml_() {
+  const id = myCalendarId_();
+  if (!id) return { button: '<button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button>', note: '<p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>' };
+  const apple = appleDevice_();
+  return {
+    button: `<a class="btn blue" href="${esc(calendarLink_(id, apple))}"${apple ? '' : ' target="_blank" rel="noopener"'}>Add my calendar</a>`,
+    note: `<p class="small muted">Add it once. Leave, swaps and other changes then appear by themselves, ${apple ? 'usually within hours, sometimes a day' : 'usually within a few hours'}. This page is always the latest.</p>
+      <details class="small muted"><summary>Help with adding it</summary><p>${apple ? 'Tap Subscribe, then Add.' : 'Use your own Google account and tap Add. If the phone does not offer it, open this page on a computer with the same Google account and add it there. It then shows on your phone too.'}</p><p>If you added the older calendar file, delete those duties once.</p></details>`
+  };
+}
 async function shareText_(text) {
   if (navigator.share) {
     try { await navigator.share({ text: text }); return; }
@@ -538,8 +568,10 @@ function myScheduleHtml_() {
   if (!myScheduleId) return picker + '<p class="small muted">This device remembers it, and shows your duty at the top.</p>';
   if (!entries) return picker + '<p class="muted">Your weeks are not loaded.</p><div class="btns"><button class="btn secondary" onclick="openMySchedule()">Try again</button></div>';
   if (!entries.length) return picker + '<p class="muted">No upcoming duties.</p>';
-  return `${picker}<div class="btns"><button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button><button class="btn secondary" onclick="shareMySchedule()">Share</button></div>
-    <div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div><p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>`;
+  const calendar = calendarHtml_();
+  loadCalendarIds_();
+  return `${picker}<div class="btns">${calendar.button}<button class="btn secondary" onclick="shareMySchedule()">Share</button></div>
+    <div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div>${calendar.note}`;
 }
 
 // ---------- What changed for me ----------
@@ -585,7 +617,7 @@ function myChangesHtml_() {
   return `<div class="card" id="myChangesCard"><h2>Your rota changed</h2><p class="sub">${esc(myName_())} · since you last looked (now Amendment ${esc(myChanges.meta.AmendmentNo)})</p>
     ${shown.map(c => `<div class="myRow"><span>${esc(weekLabel_(myChanges.meta, c.weekNo))}</span><span>${esc(duty(c.from))} → <b>${esc(duty(c.to))}</b></span></div>`).join('')}
     ${more > 0 ? `<p class="small muted">And ${more} more. Your full list is under My weeks.</p>` : ''}
-    <p class="small muted">If you saved the calendar file, download it again.</p><div class="btns"><button class="btn" onclick="dismissMyChanges()">Got it</button></div></div>`;
+    ${CALENDAR_HELPER_URL ? '' : '<p class="small muted">If you saved the calendar file, download it again.</p>'}<div class="btns"><button class="btn" onclick="dismissMyChanges()">Got it</button></div></div>`;
 }
 
 // ---------- Swap status for consultants ----------

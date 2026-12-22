@@ -19,6 +19,11 @@ function formatDate(d, _tz, fmt) {
 }
 
 // ---- Minimal Sheets mock: a sheet is a 2D array of values (row 0 = headers) ----
+// Like real Sheets: a leading apostrophe marks text and is dropped; "=..." is run as a formula.
+function asStored(v) {
+  if (typeof v !== 'string') return v;
+  return v[0] === "'" ? v.slice(1) : /^\s*[=+]/.test(v) ? '#FORMULA_RAN' : v;
+}
 class MockRange {
   constructor(sheet, row, col, nRows, nCols) { Object.assign(this, { sheet, row, col, nRows, nCols }); }
   getValues() {
@@ -36,7 +41,7 @@ class MockRange {
     values.forEach((line, r) => {
       const idx = this.row - 1 + r;
       while (this.sheet.data.length <= idx) this.sheet.data.push([]);
-      line.forEach((v, c) => { this.sheet.data[idx][this.col - 1 + c] = v; });
+      line.forEach((v, c) => { this.sheet.data[idx][this.col - 1 + c] = asStored(v); });
     });
     return this;
   }
@@ -89,11 +94,12 @@ class MockSpreadsheet {
   failWrites() { if (this.writeBudget-- <= 0) throw new Error('Simulated Sheets service failure'); }
   getId() { return this.id; }
   getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id; }
+  getName() { return this.name || 'CTU ROTA database'; }
   getSheetByName(n) { return this.sheets[n] || null; }
   insertSheet(n) { return (this.sheets[n] = new MockSheet(this, n)); }
 }
 
-function createEnv() {
+function createEnv(codeFile) {
   const files = {};
   let fileSeq = 0;
   const db = new MockSpreadsheet('DB');
@@ -119,17 +125,27 @@ function createEnv() {
       create: name => { const id = 'ARCH' + (++fileSeq); files[id] = new MockSpreadsheet(id); files[id].name = name; return files[id]; },
       flush: () => {}
     },
-    DriveApp: { getFileById: id => ({ getParents: () => ({ hasNext: () => false }), setTrashed: () => { sandbox.__trashed.push(id); } }),
+    DriveApp: { getFileById: id => ({ getParents: () => ({ hasNext: () => false }), setTrashed: () => { sandbox.__trashed.push(id); },
+        makeCopy: (name, folder) => { if (sandbox.__copyFails === id) throw new Error('Simulated Drive failure'); folder.files.push({ name, source: id, trashed: false }); } }),
+      getFolderById: id => { const f = Object.values(sandbox.__folders).find(x => x.getId() === id); if (!f) throw new Error('not found'); return f; },
+      getFoldersByName: n => { const f = sandbox.__folders[n]; let done = !f; return { hasNext: () => !done, next: () => { done = true; return f; } }; },
+      createFolder: n => (sandbox.__folders[n] = { files: [], trashed: false, id: 'F' + (++fileSeq), getId() { return this.id; }, isTrashed() { return this.trashed; }, getFiles() {
+        const list = this.files.filter(x => !x.trashed); let i = 0;
+        return { hasNext: () => i < list.length, next: () => { const x = list[i++]; return { getName: () => x.name, setTrashed: () => { x.trashed = true; } }; } }; } }),
       getRootFolder: () => ({ removeFile() {} }) },
     CacheService: { getScriptCache: () => cache },
     PropertiesService: { getScriptProperties: () => props },
     LockService: { getDocumentLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getActiveUser: () => ({ getEmail: () => '' }) },
     ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 'json' } },
-    __files: files, __db: db, __trashed: [], __openFails: false
+    __files: files, __folders: {}, __db: db, __trashed: [], __openFails: false
   };
   vm.createContext(sandbox);
-  const code = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+  // Fixed clock (Tuesday, week 25 of the test rota) so the tests give the same result on any day.
+  vm.runInContext(`{ const Real = Date; let now = Real.parse('2026-12-22T12:00:00+03:00');
+    globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } };
+    globalThis.__setNow = iso => { now = Real.parse(iso); }; }`, sandbox);
+  const code = fs.readFileSync(codeFile || path.join(__dirname, '..', 'Code.gs'), 'utf8');
   vm.runInContext(code + '\n;this.__HEADERS = HEADERS; this.__SHEETS = SHEETS;', sandbox, { filename: 'Code.gs' });
   return sandbox;
 }

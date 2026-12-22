@@ -1,0 +1,19 @@
+# Runs the offline tests on every change. Never touches the live app or its data.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node apps-script/tests/run.js
+        env:
+          TZ: Asia/Riyadh

@@ -27,7 +27,7 @@ function shortDate_(iso) {
 function rotaWeekStart_(meta, weekNo) { return addDaysISO_(meta.StartDate, 7 * (Number(weekNo) - 1)); }
 function weekLabel_(meta, weekNo) {
   const start = rotaWeekStart_(meta, weekNo);
-  return 'Week ' + weekNo + ' · ' + shortDate_(start) + ' – ' + shortDate_(addDaysISO_(start, 6));
+  return 'Week ' + weekNum_(weekNo, meta) + ' · ' + shortDate_(start) + ' – ' + shortDate_(addDaysISO_(start, 6));
 }
 function isUnknownFunction_(err) { return /unknown|not allowed|whitelist|not a (valid|known) function/i.test((err && err.message) || ''); }
 function backendAtLeast_(major, minor) {
@@ -140,7 +140,7 @@ async function compareDraft(versionId) {
   else {
     const byWeek = {};
     r.changes.forEach(c => (byWeek[c.weekNo] = byWeek[c.weekNo] || []).push(c));
-    body = `<p><b>${r.weeksChanged}</b> week(s) change.</p>${r.outdated ? '<p class="dangerText">This draft is outdated and cannot be published. Delete it and create a new one.</p>' : ''}<div class="modalScroll">${Object.keys(byWeek).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${w} · ${esc(shortDate_(byWeek[w][0].weekStart))}</b>${byWeek[w].map(c => `<div class="small">${esc(c.consultant)}: ${esc(dutyLabel_(c.from))} → <b>${esc(dutyLabel_(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
+    body = `<p><b>${r.weeksChanged}</b> week(s) change.</p>${r.outdated ? '<p class="dangerText">This draft is outdated and cannot be published. Delete it and create a new one.</p>' : ''}<div class="modalScroll">${Object.keys(byWeek).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${calendarWeekNo_(byWeek[w][0].weekStart, 1)} · ${esc(shortDate_(byWeek[w][0].weekStart))}</b>${byWeek[w].map(c => `<div class="small">${esc(c.consultant)}: ${esc(dutyLabel_(c.from))} → <b>${esc(dutyLabel_(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
   }
   const overlay = openModal_(`<h3>Draft ${esc(r.amendmentNo)} compared with the official rota</h3>${body}<div class="modalActions"><button class="btn secondary" data-act="close">Close</button></div>`);
   overlay.addEventListener('click', e => { if (e.target === overlay || e.target.getAttribute('data-act') === 'close') overlay.remove(); });
@@ -260,7 +260,7 @@ function leaveMapHtml_() {
     return `<div class="card"><h2>${esc(t.TeamName)} · weeks ahead</h2>
       <div class="leaveMap">${weeks.map(w => `<button class="mapCell ${w.level}${w.pending.length ? ' pending' : ''}" title="${esc(weekLabel_(meta, w.weekNo))}" onclick="showMapWeek('${esc(t.TeamID)}',${w.weekNo})"><b>${w.available}</b><span>${esc(shortDate_(w.start))}</span></button>`).join('')}</div>
       <p class="small muted">The number is how many consultants are available. Green: two or more spare. Amber: one spare. Red: only enough for inpatient. Dark red: inpatient cannot be fully covered. A dashed border means a request is still pending.</p>
-      ${tight.length ? `<div class="viewNotice">Tight weeks: ${tight.slice(0, 12).map(w => 'W' + w.weekNo + ' (' + esc(shortDate_(w.start)) + ')').join(', ')}${tight.length > 12 ? '…' : ''}</div>` : '<div class="viewNotice">No week is down to inpatient cover only.</div>'}</div>`;
+      ${tight.length ? `<div class="viewNotice">Tight weeks: ${tight.slice(0, 12).map(w => 'W' + calendarWeekNo_(w.start, 1) + ' (' + esc(shortDate_(w.start)) + ')').join(', ')}${tight.length > 12 ? '…' : ''}</div>` : '<div class="viewNotice">No week is down to inpatient cover only.</div>'}</div>`;
   }).join('') || '<div class="card"><p class="muted">No upcoming weeks.</p></div>';
 }
 function showMapWeek(teamId, weekNo) {
@@ -331,9 +331,9 @@ function swapsAdminHtml_() {
   if (swapState.list === null) return '<div class="card"><p class="muted">Loading swap requests…</p></div>';
   const card = s => {
     const p = swapState.preview[s.SwapID];
-    const weeks = 'Week ' + s.WeekA + (s.WeekB ? ' and Week ' + s.WeekB : '');
+    const weeks = 'Week ' + weekNum_(s.WeekA) + (s.WeekB ? ' and Week ' + weekNum_(s.WeekB) : '');
     return `<div class="teamblock"><b>${esc(s.ConsultantAName)} ⇄ ${esc(s.ConsultantBName)}</b> ${statusPill(s.Status)}<div class="small muted">${esc(weeks)} · sent ${esc(s.SubmittedAt)}</div>${s.Note ? `<div class="small">${esc(s.Note)}</div>` : ''}${s.Status === 'Overwritten' ? '<div class="small dangerText">A later rota change removed this swap. Request it again if it is still needed.</div>' : ''}
-      ${p ? `<div class="previewBox">${p.steps.map(x => `<div class="small"><b>Week ${x.weekNo}</b> · ${esc(x.a)}: ${esc(dutyLabel_(x.aFrom))} → ${esc(dutyLabel_(x.aTo))} · ${esc(x.b)}: ${esc(dutyLabel_(x.bFrom))} → ${esc(dutyLabel_(x.bTo))}</div>`).join('')}${p.counts.map(c => `<div class="small">${esc(c.name)}: inpatient weeks ${c.inpatientBefore} → ${c.inpatientAfter}, back-to-back ${c.backToBackBefore} → ${c.backToBackAfter}</div>`).join('')}</div>` : ''}
+      ${p ? `<div class="previewBox">${p.steps.map(x => `<div class="small"><b>Week ${calendarWeekNo_(x.weekStart, 1)}</b> · ${esc(x.a)}: ${esc(dutyLabel_(x.aFrom))} → ${esc(dutyLabel_(x.aTo))} · ${esc(x.b)}: ${esc(dutyLabel_(x.bFrom))} → ${esc(dutyLabel_(x.bTo))}</div>`).join('')}${p.counts.map(c => `<div class="small">${esc(c.name)}: inpatient weeks ${c.inpatientBefore} → ${c.inpatientAfter}, back-to-back ${c.backToBackBefore} → ${c.backToBackAfter}</div>`).join('')}</div>` : ''}
       ${s.Status === 'Pending' ? `<div class="btns"><button class="btn secondary" onclick="previewSwapReq('${esc(s.SwapID)}')">Preview effect</button><button class="btn ok" onclick="draftSwapReq('${esc(s.SwapID)}')">Approve as draft</button><button class="btn warn" onclick="rejectSwapReq('${esc(s.SwapID)}')">Reject</button></div>` : ''}</div>`;
   };
   return `<div class="card"><h2>Swap requests</h2><p class="sub">Approving creates a draft that changes only the listed week(s). It goes live when you publish it.</p>${swapState.list.map(card).join('') || '<p class="muted">No swap requests.</p>'}</div>
@@ -396,7 +396,7 @@ function buildIcs_(name, entries, stamp) {
     'DTSTART;VALUE=DATE:' + day(e.weekStart),
     'DTEND;VALUE=DATE:' + day(addDaysISO_(e.weekStart, 7)),
     'SUMMARY:' + icsText_(dutyLabel_(e.place) + ' – ' + e.teamName),
-    'DESCRIPTION:' + icsText_(name + ', week ' + e.weekNo),
+    'DESCRIPTION:' + icsText_(name + ', week ' + calendarWeekNo_(e.weekStart, 1)),
     'TRANSP:TRANSPARENT', 'END:VEVENT'));
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
@@ -608,7 +608,7 @@ function todoItems_(info, versions, conflicts, meta, today) {
   if (drafts.length) items.push({ text: n(drafts.length, 'draft is not published', 'drafts are not published'), label: 'Open', action: 'openDrafts()' });
   const open = meta ? (conflicts || []).filter(c => /UNCOVERED|NO_TEAM_COVER/.test(c.Rule || '') && addDaysISO_(rotaWeekStart_(meta, c.WeekNo), 6) >= today) : [];
   const weeks = Array.from(new Set(open.map(c => Number(c.WeekNo))));
-  if (weeks.length) items.push({ text: 'Inpatient is not fully covered in Week ' + weeks.slice(0, 5).join(', ') + (weeks.length > 5 ? ' and ' + (weeks.length - 5) + ' more' : ''), label: 'Edit', action: "showTab('editor')" });
+  if (weeks.length) items.push({ text: 'Inpatient is not fully covered in Week ' + weeks.slice(0, 5).map(w => weekNum_(w, meta)).join(', ') + (weeks.length > 5 ? ' and ' + (weeks.length - 5) + ' more' : ''), label: 'Edit', action: "showTab('editor')" });
   const b = info && info.backup;
   if (b && (b.problem || b.overdue || !b.weekly || !b.lastBackupAt)) items.push({ text: b.problem ? 'The last backup had a problem' : b.overdue ? 'The weekly backup is overdue' : !b.lastBackupAt ? 'No backup has been made yet' : 'Weekly backups are off', label: 'Open', action: "showTab('settings')" });
   return items;
@@ -632,7 +632,9 @@ function auditSentence_(x) {
   let d = {}; try { d = JSON.parse(x.Details || '{}') || {}; } catch (e) { /* plain text or cut short */ }
   const who = d.consultantId ? consultantName(d.consultantId) : d.name || '', team = d.teamId ? teamName(d.teamId) : '';
   const amend = d.amendmentNo ? ' (Amendment ' + d.amendmentNo + ')' : '', why = d.reason ? '. Reason: ' + d.reason : '';
-  const swap = 'a swap' + (d.weekA ? ' for Week ' + d.weekA + (d.weekB ? ' and ' + d.weekB : '') : '');
+  // Entries from before 3.14.3 hold only the number counted from the start of the rota.
+  const week = (start, no) => start ? 'Week ' + calendarWeekNo_(start, 1) + ' (' + shortDate_(start) + ')' : 'Week ' + no + ' of the rota';
+  const swap = 'a swap' + (d.weekA ? ' for ' + week(d.weekStartA, d.weekA) + (d.weekB ? ' and ' + week(d.weekStartB, d.weekB) : '') : '');
   const text = {
     ADMIN_LOGIN: 'signed in', ADMIN_LOGOUT: 'signed out', ADMIN_PIN_CHANGED: 'changed the admin PIN',
     LEAVE_SUBMITTED: `asked for leave, ${d.startDate} to ${d.endDate}`, LEAVE_UPDATED: `changed a leave request to ${d.startDate} to ${d.endDate}`,
@@ -641,7 +643,7 @@ function auditSentence_(x) {
     LEAVE_CANCELLED: `cancelled leave for ${who}` + (d.amendmentNo ? `, which updated the rota${amend}` : ''),
     APPROVED_LEAVE_AMENDED: `changed approved leave for ${who} from ${d.oldStart} to ${d.oldEnd}, into ${d.newStart} to ${d.newEnd}`,
     SWAP_SUBMITTED: `asked for ${swap}`, SWAP_DRAFTED: 'approved a swap as a draft', SWAP_REJECTED: 'rejected a swap',
-    MANUAL_ROTA_PUBLISHED: `edited Week ${d.weekNo} by hand${amend}${why}`,
+    MANUAL_ROTA_PUBLISHED: `edited ${week(d.weekStart, d.weekNo)} by hand${amend}${why}`,
     ROTA_DRAFT_CREATED: 'created a draft' + amend, ROTA_DRAFT_DELETED: 'deleted a draft' + amend, ROTA_DRAFT_PUBLISHED: 'published a draft' + amend,
     ROTA_VERSION_VOIDED: 'voided a version' + amend + why, ROTA_VERSION_RESTORED: 'restored an older version' + amend + why, ROTA_EXPORTED: 'downloaded the rota' + amend,
     CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `marked ${consultantName(x.TargetID)} inactive from ${d.inactiveFrom}${amend}`,
@@ -663,7 +665,7 @@ async function showVersionChanges(versionId) {
   const r = await adminCall('getVersionChanges', versionId), duty = p => p === '-' ? 'no duty' : dutyLabel_(p);
   const weeks = {}; r.changes.forEach(c => (weeks[c.weekNo] = weeks[c.weekNo] || []).push(c));
   const body = !r.comparable ? `<p>${esc(r.message)}</p>` : !r.changes.length ? '<p>No duties changed.</p>'
-    : `<div class="modalScroll">${Object.keys(weeks).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${w} · ${esc(shortDate_(weeks[w][0].weekStart))}</b>${weeks[w].map(c => `<div class="small">${esc(c.consultant)} moved from ${esc(duty(c.from))} to <b>${esc(duty(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
+    : `<div class="modalScroll">${Object.keys(weeks).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${calendarWeekNo_(weeks[w][0].weekStart, 1)} · ${esc(shortDate_(weeks[w][0].weekStart))}</b>${weeks[w].map(c => `<div class="small">${esc(c.consultant)} moved from ${esc(duty(c.from))} to <b>${esc(duty(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
   const overlay = openModal_(`<h3>Amendment ${esc(r.amendmentNo)}</h3><p>${r.reason ? 'Because: ' + esc(r.reason) : esc(r.type)}</p>${body}<div class="modalActions"><button class="btn secondary" data-act="close">Close</button></div>`);
   overlay.addEventListener('click', e => { if (e.target === overlay || e.target.getAttribute('data-act') === 'close') overlay.remove(); });
 }

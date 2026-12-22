@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.14.0">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.0">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.0">
+  <link rel="manifest" href="manifest.webmanifest?v=3.14.3">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.3">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.3">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -298,7 +298,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.14.0" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.14.3" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -415,7 +415,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.14.0',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.14.3',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -1050,7 +1050,7 @@ function renderTeamRoleBlock_(t){
 function renderWeekRow_(w){
   const teams=w.teams||[], start=weekStartISO_(state.latestVersion&&state.latestVersion.StartDate,w.weekNo);
   const mine=teams.length>1 && typeof myDutyIn_==='function' ? myDutyIn_(w) : '', gap=teams.some(teamHasGap_);
-  const head=`<b>${esc(shortRange_(start))}</b>${gap&&mine?'':`<span class="weekNo">Week ${esc(w.weekNo)}</span>`}<span class="weekTags">${gap?'<span class="pill bad">Uncovered</span>':''}${mine?`<span class="pill mineTag">★ ${esc(mine)}</span>`:''}</span>`;
+  const head=`<b>${esc(shortRange_(start))}</b>${gap&&mine?'':`<span class="weekNo">Week ${esc(weekNum_(w.weekNo))}</span>`}<span class="weekTags">${gap?'<span class="pill bad">Uncovered</span>':''}${mine?`<span class="pill mineTag">★ ${esc(mine)}</span>`:''}</span>`;
   const inside=teams.map(t=>compactTeam_(t,teams.length>1)).join('');
   return teams.length>1 ? `<details class="weekRow"><summary>${head}</summary>${inside}</details>` : `<div class="weekRow"><div class="weekHead">${head}</div>${inside}</div>`;
 }
@@ -1105,7 +1105,7 @@ function renderRotaTable(weeks){
       const leaveNames = (t.Leave||[]).map(p=>typeof p==='string'?p:p.name);
       const notes = leaveNames;
       rows.push(`<tr>
-        <td><b>${esc(w.weekNo)}</b><br><span class="small muted">${esc(w.period)}</span></td>
+        <td><b>${esc(weekNum_(w.weekNo))}</b><br><span class="small muted">${esc(w.period)}</span></td>
         <td>${teamBadge(t)}${t.hasHiddenInactiveAssignments ? '<div class="viewNotice">Coverage update needed — rearrange and publish.</div>' : ''}</td>
 <td>${renderInpatientCell_(t)}</td>
         <td>${list(t.OPD)}</td>
@@ -1347,7 +1347,7 @@ function renderAuditLog(){
 function renderLatestConflicts(){
   const items = state.latestConflicts || [];
   if(!items.length) return `<div class="card"><h2>Latest Rota Conflicts</h2><p class="sub">No warnings or conflicts recorded for the current official rota.</p></div>`;
-  return `<div class="card"><h2>Latest Rota Conflicts</h2><p class="sub">Shown here for admin review only. They are not printed in the Word/DOCX export.</p><div class="scroll adminTable"><table><tr><th>Week</th><th>Team</th><th>Level</th><th>Rule</th><th>Message</th></tr>${items.map(c=>`<tr><td data-label="Week">${esc(c.WeekNo)}</td><td data-label="Team">${esc(c.TeamName || c.TeamID)}</td><td data-label="Level">${statusPill(c.Level==='Red'?'Conflict':c.Level==='Yellow'?'Warning':c.Level)}</td><td data-label="Rule">${esc(c.Rule || '-')}</td><td data-label="Message">${esc(c.Message || '-')}</td></tr>`).join('')}</table></div></div>`;
+  return `<div class="card"><h2>Latest Rota Conflicts</h2><p class="sub">Shown here for admin review only. They are not printed in the Word/DOCX export.</p><div class="scroll adminTable"><table><tr><th>Week</th><th>Team</th><th>Level</th><th>Rule</th><th>Message</th></tr>${items.map(c=>`<tr><td data-label="Week">${esc(weekNum_(c.WeekNo))}</td><td data-label="Team">${esc(c.TeamName || c.TeamID)}</td><td data-label="Level">${statusPill(c.Level==='Red'?'Conflict':c.Level==='Yellow'?'Warning':c.Level)}</td><td data-label="Rule">${esc(c.Rule || '-')}</td><td data-label="Message">${esc(conflictText_(c))}</td></tr>`).join('')}</table></div></div>`;
 }
 
 
@@ -1532,7 +1532,7 @@ function openExistingSubTeamEditor(id){
     <label>Deactivate sub-teams from a specific Sunday (optional)</label><input id="existingSubUntil" type="date" value="${esc(team.SubTeamUntil||'')}">
     <p class="small muted">From the deactivation Sunday the parent team returns to one inpatient Team assignment. Existing sub-team names and history remain stored.</p>
     <label>Reactivate sub-teams from a Sunday (optional)</label><input id="existingSubResume" type="date" value="${esc(team.SubTeamResumeFrom||'')}" onchange="syncSubResumeWeekFromDate_()">
-    <label>Or select a rota week number</label><input id="existingSubResumeWeek" type="number" min="1" max="${esc((state.latestVersion||{}).Weeks||52)}" placeholder="e.g. 20" oninput="syncSubResumeDateFromWeek_()">
+    <label>Or enter the week number</label><input id="existingSubResumeWeek" type="number" min="1" max="53" placeholder="e.g. 20" oninput="syncSubResumeDateFromWeek_()">
     <p class="small muted">Choose a Sunday after deactivation. From that week the same two inpatient sub-teams resume. Earlier published weeks remain unchanged. Save and create a selected-team draft, then review and publish it.</p>
     <label>Sub-team activation</label><select id="existingActivationMode" onchange="updateExistingActivationMode_()"><option value="next">Next rota period (default)</option><option value="current">Activate during the current published period</option></select>
     <div id="existingActivationDetails" class="hide"><label>First Sunday of sub-team coverage</label><input id="existingSubStart" type="date" value="${esc(effectiveDate)}"><p class="small muted">Earlier weeks are preserved. Regeneration creates a draft for this team only; nothing goes live until you publish it.</p>
@@ -1569,10 +1569,10 @@ function syncSubResumeDateFromWeek_(){
   const n=Number(qs('#existingSubResumeWeek')?.value||0), latest=state.latestVersion;
   const dateField=qs('#existingSubResume');
   if(!dateField || !latest)return;
-  if(!Number.isInteger(n)||n<1||n>Number(latest.Weeks||52)){
-    dateField.value='';return;
-  }
-  dateField.value=weekStartISO_(String(latest.StartDate).slice(0,10),n);
+  // A long rota can hold the same number twice: take the next one that has not started.
+  const today=todaySaudiISO_(), matches=[];
+  for(let w=1;w<=Number(latest.Weeks||52);w++) if(weekNum_(w)===n) matches.push(weekStartISO_(latest.StartDate,w));
+  dateField.value=matches.find(d=>d>today)||matches[0]||'';
 }
 function syncSubResumeWeekFromDate_(){
   const field=qs('#existingSubResumeWeek'),date=qs('#existingSubResume')?.value||'',latest=state.latestVersion;
@@ -1580,7 +1580,7 @@ function syncSubResumeWeekFromDate_(){
   field.value='';
   if(!latest||!date||!isSundayISO_(date))return;
   const n=Math.round((Date.parse(date+'T12:00:00Z')-Date.parse(String(latest.StartDate).slice(0,10)+'T12:00:00Z'))/(7*86400000))+1;
-  if(n>=1&&n<=Number(latest.Weeks||52))field.value=String(n);
+  if(n>=1&&n<=Number(latest.Weeks||52))field.value=String(weekNum_(n));
 }
 function updateExistingActivationMode_(){
   qs('#existingActivationDetails')?.classList.toggle('hide',qs('#existingActivationMode')?.value!=='current');
@@ -1724,14 +1724,14 @@ function renderManualGrid(){
   const count=Number(qs('#manualWeeks') ? qs('#manualWeeks').value : 0);
   const teams = teamsForRotaGeneration();
   const startWeek = rotaManualStartWeek();
-  if(!count){ el.innerHTML=`<p class="muted small">Automatic generation will start from Week ${startWeek}.</p>`; return; }
+  const parentStart=(selectedRotaTeamId()==='ALL' || !state.latestVersion) ? (qs('#rotaStart')?.value||'') : String(state.latestVersion.StartDate).slice(0,10);
+  if(!count){ el.innerHTML=`<p class="muted small">Automatic generation will start from Week ${calendarWeekNo_(parentStart,startWeek)}.</p>`; return; }
   if(!teams.length){ el.innerHTML='<p class="dangerText small">Add teams and consultants first, or select a valid team.</p>'; return; }
   let html='<div class="manual-grid">';
   for(let i=0; i<count; i++){
     const w = startWeek + i;
-    html += `<div class="manual-week"><b>Manual Week ${w}</b>`;
+    html += `<div class="manual-week"><b>Manual Week ${calendarWeekNo_(parentStart,w)}</b>`;
     teams.forEach(t=>{
-      const parentStart=(selectedRotaTeamId()==='ALL' || !state.latestVersion) ? (qs('#rotaStart')?.value||'') : String(state.latestVersion.StartDate).slice(0,10);
       const wd=new Date(parentStart+'T12:00:00Z');wd.setUTCDate(wd.getUTCDate()+7*(w-1));
       const wdISO=wd.toISOString().slice(0,10);
       const subTeamActive=t.TeamType==='SubTeam' && (!t.SubTeamFrom || wdISO>=String(t.SubTeamFrom).slice(0,10)) && (!t.SubTeamUntil || wdISO<String(t.SubTeamUntil).slice(0,10) || (!!t.SubTeamResumeFrom && wdISO>=String(t.SubTeamResumeFrom).slice(0,10)));
@@ -1777,14 +1777,14 @@ function rearrangeWeekOptions_(){
     const day=new Date(start);day.setUTCDate(start.getUTCDate()+7*(w-1));
     if(day<sunday)continue;
     const iso=day.toISOString().slice(0,10);
-    out.push(`<option value="${w}" data-date="${iso}">Week ${w} · Sun ${iso}</option>`);
+    out.push(`<option value="${w}" data-date="${iso}">Week ${weekNum_(w)} · Sun ${iso}</option>`);
   }
   return out.length?out.join(''):'<option value="">No current/future weeks</option>';
 }
 function updateRearrangeDateFromWeek_(){
   const week=qs('#rearrangeWeek'), date=qs('#rearrangeDate'),note=qs('#rearrangeNotice');
   if(week && date)date.value=week.selectedOptions[0]?.dataset.date||'';
-  if(note&&week&&week.value) note.textContent=`Week ${week.value} onward will be regenerated for only the selected team. This will be a draft, not the published rota.`;
+  if(note&&week&&week.value) note.textContent=`Week ${weekNum_(week.value)} onward will be regenerated for only the selected team. This will be a draft, not the published rota.`;
 }
 function updateRearrangeWeekFromDate_(){
   const date=qs('#rearrangeDate'),week=qs('#rearrangeWeek');
@@ -1803,7 +1803,7 @@ async function rearrangeRotaFromWeek(){
   if(!teamId||!weekNo){toast('Select a team and a valid current or future week.');return;}
   updateRearrangeDateFromWeek_();
   const date=qs('#rearrangeDate')?.value||'';
-  if(!await confirmModal(`Rearrange ${teamName(teamId)} from Week ${weekNo} (${date}) to the end of the current period? Previous weeks and other teams stay unchanged. A draft amendment will be created for review.`, 'Create Draft'))return;
+  if(!await confirmModal(`Rearrange ${teamName(teamId)} from Week ${weekNum_(weekNo)} (${date}) to the end of the current period? Previous weeks and other teams stay unchanged. A draft amendment will be created for review.`, 'Create Draft'))return;
   const r=await adminCall('rearrangeTeamRota',{teamId:teamId,weekNo:weekNo});
   toast(r.message);
   await refreshAdminState({auditChanged:true});
@@ -1926,7 +1926,7 @@ async function amendApprovedLeaveReq(id){
 async function cancelApprovedLeaveReq(id){ const note=await promptModal('Reason for cancelling this approved leave?',''); if(note===null)return; if(!(await confirmModal((await swapNote_(id,{action:'cancel'}))+'Cancel this approved leave and regenerate the rota from the affected week onward?'))) return; const r=await adminCall('cancelApprovedLeave',id,note); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
 function renderImpact(r){
   const cls = r.level==='Conflict'?'bad':r.level==='Warning'?'warn':r.level==='Safe'?'ok':'blue';
-  return `<div class="previewBox"><span class="pill ${cls}">${esc(r.level || r.status)}</span><p>${esc(r.summary || '')}</p>${renderLeaveOutlook(r.outlook)}${r.preview && r.preview.length ? r.preview.map(p=>`<div class="teamblock"><b>Week ${esc(p.weekNo)}</b><div class="small muted">${esc(p.period)}</div><div class="assignment"><b>Inpatient:</b> ${list(p.Team)}</div>${['TCU','EMCU'].map(role=>p[role]?`<div class="assignment"><b>${esc(role)}:</b> ${list(p[role])}</div>`:'').join('')}${(p.Reserve||[]).length?`<div class="assignment"><b>Previously published duty:</b> ${list(p.Reserve)}</div>`:''}<div class="assignment"><b>OPD:</b> ${list(p.OPD)}</div><div class="assignment"><b>Off-duty:</b> ${list(p['Off-duty'])}</div><div class="assignment"><b>Leave:</b> ${list(p.Leave)}</div><div class="assignment"><b>Inactive:</b> ${list(p.Inactive)}</div></div>`).join('') : ''}${r.conflicts && r.conflicts.length ? `<h3>Warnings / conflicts</h3><ul>${r.conflicts.map(c=>`<li><b>${esc(c.Level)}</b> Week ${esc(c.WeekNo)}: ${esc(c.Message)}</li>`).join('')}</ul>` : ''}</div>`;
+  return `<div class="previewBox"><span class="pill ${cls}">${esc(r.level || r.status)}</span><p>${esc(r.summary || '')}</p>${renderLeaveOutlook(r.outlook)}${r.preview && r.preview.length ? r.preview.map(p=>`<div class="teamblock"><b>Week ${esc(weekNum_(p.weekNo))}</b><div class="small muted">${esc(p.period)}</div><div class="assignment"><b>Inpatient:</b> ${list(p.Team)}</div>${['TCU','EMCU'].map(role=>p[role]?`<div class="assignment"><b>${esc(role)}:</b> ${list(p[role])}</div>`:'').join('')}${(p.Reserve||[]).length?`<div class="assignment"><b>Previously published duty:</b> ${list(p.Reserve)}</div>`:''}<div class="assignment"><b>OPD:</b> ${list(p.OPD)}</div><div class="assignment"><b>Off-duty:</b> ${list(p['Off-duty'])}</div><div class="assignment"><b>Leave:</b> ${list(p.Leave)}</div><div class="assignment"><b>Inactive:</b> ${list(p.Inactive)}</div></div>`).join('') : ''}${r.conflicts && r.conflicts.length ? `<h3>Warnings / conflicts</h3><ul>${r.conflicts.map(c=>`<li><b>${esc(c.Level)}</b> Week ${esc(weekNum_(c.WeekNo))}: ${esc(conflictText_(c))}</li>`).join('')}</ul>` : ''}</div>`;
 }
 
 
@@ -1940,9 +1940,9 @@ function renderRotaEditor(){
   if(!list.length){ qs('#tab-editor').innerHTML = `<div class="card"><h2>Manual Edit</h2><p class="sub">Week list is not loaded yet.</p><div class="btns"><button class="btn secondary" onclick="ensureEditorWeekListLoaded()">Load Weeks</button></div></div>`; return; }
   if(!editorWeekNo) editorWeekNo = String(list[0].weekNo);
   if(!editorTeamId && activeTeams()[0]) editorTeamId = activeTeams()[0].TeamID;
-  const weekOptions = list.map(w=>`<option value="${esc(w.weekNo)}"${selAttr(w.weekNo, editorWeekNo)}>Week ${esc(w.weekNo)} · ${esc(w.periodExport || w.period)}</option>`).join('');
+  const weekOptions = list.map(w=>`<option value="${esc(w.weekNo)}"${selAttr(w.weekNo, editorWeekNo)}>Week ${esc(weekNum_(w.weekNo))} · ${esc(w.periodExport || w.period)}</option>`).join('');
   const teamOptionsHtml = activeTeams().map(t=>`<option value="${esc(t.TeamID)}"${selAttr(t.TeamID, editorTeamId)}>${esc(t.TeamName)}</option>`).join('');
-  const selectedTitle = selected && selected.teams && selected.teams[0] ? `${esc(selected.teams[0].teamName)} · Week ${esc(selected.weekNo)} · ${esc(selected.periodExport || selected.period)}` : 'Selected week/team';
+  const selectedTitle = selected && selected.teams && selected.teams[0] ? `${esc(selected.teams[0].teamName)} · Week ${esc(weekNum_(selected.weekNo))} · ${esc(selected.periodExport || selected.period)}` : 'Selected week/team';
   const selectedConfig = (state.teams||[]).find(t=>t.TeamID===editorTeamId);
   const backendMismatch = !!(selected && selectedConfig && selectedConfig.TeamType==='SubTeam' && Number(state.editorSubTeamApiVersion||0)<3);
   qs('#tab-editor').innerHTML = `
@@ -2007,6 +2007,21 @@ function renderEditorWeek(week){
 
 function namesText(list){ return (list||[]).map(p=>typeof p==='string'?p:(p.name||'')).join('\n'); }
 function namesHtml(list){ return (list&&list.length) ? list.map(chip).join('') : '<span class="muted">-</span>'; }
+// The week number people see: week 1 is the week (Sunday to Saturday) that contains 1 January.
+// WeekNo in the data keeps counting from the start of the rota; never save or send this one.
+function calendarWeekNo_(startISO,weekNo){
+  const week=7*86400000, first=Date.parse(String(startISO||'').slice(0,10)+'T12:00:00Z');
+  if(Number.isNaN(first)||!Number(weekNo))return weekNo;
+  const sunday=first+(Number(weekNo)-1)*week;
+  const jan1=new Date(Date.UTC(new Date(sunday+6*86400000).getUTCFullYear(),0,1,12));
+  return Math.floor((sunday-(jan1.getTime()-jan1.getUTCDay()*86400000))/week)+1;
+}
+function weekNum_(weekNo,meta){ return calendarWeekNo_((meta||state.latestVersion||{}).StartDate,weekNo); }
+// Warnings saved before 3.14.3 name two weeks by their rota number; show the calendar numbers.
+function conflictText_(c){
+  const w=Number(c.WeekNo);
+  return String(c.Message||'-').replace(/consecutive Weeks \d+ and \d+/,()=>`consecutive Weeks ${weekNum_(w-1)} and ${weekNum_(w)}`);
+}
 function weekStartISO_(startISO,weekNo){
   if(!startISO || !weekNo)return '';
   const d=new Date(String(startISO).slice(0,10)+'T12:00:00');
@@ -2084,6 +2099,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.14.0" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.14.3" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

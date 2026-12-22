@@ -19,6 +19,11 @@ function formatDate(d, _tz, fmt) {
 }
 
 // ---- Minimal Sheets mock: a sheet is a 2D array of values (row 0 = headers) ----
+// Like real Sheets: a leading apostrophe marks text and is dropped; "=..." is run as a formula.
+function asStored(v) {
+  if (typeof v !== 'string') return v;
+  return v[0] === "'" ? v.slice(1) : /^\s*[=+]/.test(v) ? '#FORMULA_RAN' : v;
+}
 class MockRange {
   constructor(sheet, row, col, nRows, nCols) { Object.assign(this, { sheet, row, col, nRows, nCols }); }
   getValues() {
@@ -36,7 +41,7 @@ class MockRange {
     values.forEach((line, r) => {
       const idx = this.row - 1 + r;
       while (this.sheet.data.length <= idx) this.sheet.data.push([]);
-      line.forEach((v, c) => { this.sheet.data[idx][this.col - 1 + c] = v; });
+      line.forEach((v, c) => { this.sheet.data[idx][this.col - 1 + c] = asStored(v); });
     });
     return this;
   }

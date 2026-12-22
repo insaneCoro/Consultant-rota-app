@@ -487,10 +487,35 @@ test('Swap: a failed approval leaves no draft, and the request stays Pending', (
   assert.strictEqual(api(env, 'createSwapDraft', [t, id]).ok, true);
 });
 
-test('Swap: a public note can never start as a spreadsheet formula', () => {
-  const { env } = signedIn();
-  api(env, 'submitSwapRequest', [Object.assign(findSwap(env, 40), { Note: ' =+@-SUM(1) please' })]);
-  assert.strictEqual(env.readObjects_('SwapRequests')[0].Note, 'SUM(1) please');
+test('Notes: text that looks like a formula stays text, also after later updates and in archives', () => {
+  const env = signedIn().env, note = '=JOIN(",",AdminUsers!A1:Z9)';
+  const send = (fn, args) => JSON.parse(env.doPost({ postData: { contents: JSON.stringify({ fn, args }) } }));
+  ['=1+1', '+1+1', '-1+1', '@x', note, 'ordinary note'].forEach((text, i) => {
+    const day = '2027-0' + (i + 1) + '-10';
+    const sent = send('submitLeaveRequest', [{ ConsultantID: 'A', StartDate: '2028' + day.slice(4), EndDate: '2028' + day.slice(4), Note: text }]);
+    assert.strictEqual(sent.ok, true, sent.error);
+    const id = sent.result.leave.LeaveID;
+    env.updateRow_('LeaveRequests', 'LeaveID', id, { AdminNote: text }); // rewrites the whole row
+    const row = send('getLeaveRequestsForConsultant', ['A']).result.find(l => l.LeaveID === id);
+    assert.deepStrictEqual([row.UserNote, row.AdminNote], [text, text]);
+  });
+  const archive = env.SpreadsheetApp.create('x');
+  env.writeArchiveSheet_(archive, 'S', [{ VersionID: 'V1', Notes: note }]);
+  assert.ok(archive.getSheetByName('S').data[1].includes(note));
+});
+
+test('Swap: a formula-like public note stays text', () => {
+  const { env, t } = signedIn();
+  api(env, 'submitSwapRequest', [Object.assign(findSwap(env, 40), { Note: '=1+1' })]);
+  assert.strictEqual(api(env, 'getSwapRequests', [t]).result[0].Note, '=1+1');
+});
+
+test('Website: index.html and features.js never declare the same function', () => {
+  const read = f => fs.readFileSync(require('path').join(__dirname, '..', '..', f), 'utf8');
+  const names = f => new Set([...read(f).matchAll(/^(?:async )?function (\w+)/gm)].map(m => m[1]));
+  const page = names('index.html');
+  assert.ok(page.size > 50);
+  assert.deepStrictEqual([...names('features.js')].filter(n => page.has(n)), []);
 });
 
 test('Holidays: saved, sorted, validated', () => {

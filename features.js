@@ -23,9 +23,9 @@ function shortDate_(iso) {
   const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z');
   return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
-function weekStartISO_(meta, weekNo) { return addDaysISO_(meta.StartDate, 7 * (Number(weekNo) - 1)); }
+function rotaWeekStart_(meta, weekNo) { return addDaysISO_(meta.StartDate, 7 * (Number(weekNo) - 1)); }
 function weekLabel_(meta, weekNo) {
-  const start = weekStartISO_(meta, weekNo);
+  const start = rotaWeekStart_(meta, weekNo);
   return 'Week ' + weekNo + ' · ' + shortDate_(start) + ' – ' + shortDate_(addDaysISO_(start, 6));
 }
 function isUnknownFunction_(err) { return /unknown|not allowed|whitelist|not a (valid|known) function/i.test((err && err.message) || ''); }
@@ -42,13 +42,30 @@ function upgradeNotice_() {
 async function loadFullRota_() {
   const id = state.latestVersion && state.latestVersion.VersionID;
   if (!id) return null;
-  if (fullRotaCache && fullRotaCache.versionId === id) return fullRotaCache;
+  if (currentFullRota_()) return fullRotaCache;
   if (!fullRotaPromise) {
-    fullRotaPromise = call('getLatestRotaView')
-      .then(r => (fullRotaCache = { versionId: (r.meta || {}).VersionID || id, meta: r.meta, weeks: r.weeks || [] }))
-      .finally(() => { fullRotaPromise = null; });
+    fullRotaPromise = call('getLatestRotaView').then(async r => {
+      const serverId = (r.meta || {}).VersionID || '';
+      fullRotaCache = { versionId: serverId, meta: r.meta, weeks: r.weeks || [] };
+      if (serverId !== id) await catchUpWithServer_(r.meta || null);
+      return fullRotaCache;
+    }).finally(() => { fullRotaPromise = null; });
   }
   return fullRotaPromise;
+}
+// The rota changed while this page was open: refresh the rest of the page to match.
+async function catchUpWithServer_(meta) {
+  try { applyStartupPayload_(await callQuiet('getStartupPayload')); saveCurrentStartupCache_(); }
+  catch (e) { /* the version below still keeps the screens consistent */ }
+  if (((state.latestVersion || {}).VersionID || '') !== ((meta || {}).VersionID || '')) {
+    state.latestVersion = meta;
+    state.latestRota = { meta: meta, weeks: [], notLoaded: !!meta, viewMode: 'empty' };
+  }
+  updateVersionLine();
+}
+// The loaded full rota, only while it matches the official version on screen.
+function currentFullRota_() {
+  return fullRotaCache && state.latestVersion && fullRotaCache.versionId === state.latestVersion.VersionID ? fullRotaCache : null;
 }
 
 // One entry per consultant per week: { weekNo, weekStart, teamId, teamName, id, name, place, manualCover }
@@ -57,7 +74,7 @@ function dutyList_(rota) {
   (rota.weeks || []).forEach(w => (w.teams || []).forEach(t => {
     const places = ['Team'].concat(t.subTeamNames || [], ['OPD', 'Off-duty', 'Reserve', 'Leave']);
     Array.from(new Set(places)).forEach(place => (t[place] || []).forEach(p => out.push({
-      weekNo: Number(w.weekNo), weekStart: weekStartISO_(rota.meta, w.weekNo), teamId: t.teamId, teamName: t.teamName,
+      weekNo: Number(w.weekNo), weekStart: rotaWeekStart_(rota.meta, w.weekNo), teamId: t.teamId, teamName: t.teamName,
       id: p.id, name: p.name, place: place, manualCover: !!p.manualCover
     })));
   }));
@@ -168,7 +185,7 @@ function fairnessStats_(duties, teamId, opts) {
 function setFairness(key, value) { fairnessView[key] = value; renderInsights(); }
 function fairnessHtml_() {
   if (!state.latestVersion) return '<div class="card"><p class="muted">No official rota yet.</p></div>';
-  if (!fullRotaCache || fullRotaCache.versionId !== state.latestVersion.VersionID) return '<div class="card"><p class="muted">Loading the rota…</p></div>';
+  if (!currentFullRota_()) return '<div class="card"><p class="muted">Loading the rota…</p></div>';
   const duties = dutyList_(fullRotaCache), teams = activeTeams().filter(t => duties.some(d => d.teamId === t.TeamID));
   if (!teams.length) return '<div class="card"><p class="muted">No assignments to count.</p></div>';
   if (!teams.some(t => t.TeamID === fairnessView.team)) fairnessView.team = teams[0].TeamID;
@@ -195,7 +212,7 @@ function subTeamActiveOn_(t, iso) {
 function leaveMap_(team, consultants, leaves, meta) {
   const weeks = [];
   for (let n = 1; n <= Number(meta.Weeks || 52); n++) {
-    const start = weekStartISO_(meta, n), end = addDaysISO_(start, 6);
+    const start = rotaWeekStart_(meta, n), end = addDaysISO_(start, 6);
     const members = consultants.filter(c => c.TeamID === team.TeamID &&
       (!c.ActiveFrom || String(c.ActiveFrom).slice(0, 10) <= end) &&
       (c.InactiveFrom ? String(c.InactiveFrom).slice(0, 10) > end : c.CurrentStatus !== 'Inactive'));
@@ -258,7 +275,7 @@ function holidayCoverage_(holidays, duties) {
 function holidaysHtml_() {
   if (!backendHas313_()) return `<div class="card"><h2>Holidays</h2>${upgradeNotice_()}</div>`;
   if (!state.latestVersion) return '<div class="card"><p class="muted">No official rota yet.</p></div>';
-  if (holidayState.list === null || !fullRotaCache) return '<div class="card"><p class="muted">Loading holidays…</p></div>';
+  if (holidayState.list === null || !currentFullRota_()) return '<div class="card"><p class="muted">Loading holidays…</p></div>';
   const cov = holidayCoverage_(holidayState.list, dutyList_(fullRotaCache));
   return `<div class="card"><h2>Holiday cover</h2>
     ${cov.totals.length ? `<div class="scroll adminTable"><table><tr><th>Consultant</th><th>Holiday weeks on inpatient</th><th>Holiday weeks working</th></tr>${cov.totals.map(t => `<tr><td data-label="Consultant"><b>${esc(t.name)}</b></td><td data-label="Holiday weeks on inpatient">${t.inpatient}</td><td data-label="Holiday weeks working">${t.working}</td></tr>`).join('')}</table></div>` : ''}
@@ -318,13 +335,13 @@ async function rejectSwapReq(id) {
 
 // ---------- Swap form (used by consultants and admin) ----------
 function swapWeekOptions_(selected) {
-  if (!fullRotaCache) return '';
+  if (!currentFullRota_()) return '';
   const today = todaySaudiISO_();
-  return (fullRotaCache.weeks || []).filter(w => weekStartISO_(fullRotaCache.meta, w.weekNo) > today)
+  return (fullRotaCache.weeks || []).filter(w => rotaWeekStart_(fullRotaCache.meta, w.weekNo) > today)
     .map(w => `<option value="${esc(w.weekNo)}"${selAttr(w.weekNo, selected)}>${esc(weekLabel_(fullRotaCache.meta, w.weekNo))}</option>`).join('');
 }
 function swapFormHtml_(buttonLabel) {
-  if (!fullRotaCache) return '<div class="btns"><button class="btn secondary" onclick="loadSwapForm()">Choose weeks and consultants</button></div>';
+  if (!currentFullRota_()) return '<div class="btns"><button class="btn secondary" onclick="loadSwapForm()">Choose weeks and consultants</button></div>';
   const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
   const names = sel => '<option value="">—</option>' + people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, sel)}>${esc(c.Name)}</option>`).join('');
   return `<div class="row"><div><label>First consultant</label><select onchange="swapForm.a=this.value">${names(swapForm.a)}</select></div><div><label>Second consultant</label><select onchange="swapForm.b=this.value">${names(swapForm.b)}</select></div></div>
@@ -401,7 +418,7 @@ function weekShareText_(week, meta) {
 function shareThisWeek() {
   const rota = state.latestRota || {}, meta = rota.meta || state.latestVersion;
   const today = todaySaudiISO_();
-  const week = (rota.weeks || []).find(w => addDaysISO_(weekStartISO_(meta, w.weekNo), 6) >= today);
+  const week = (rota.weeks || []).find(w => addDaysISO_(rotaWeekStart_(meta, w.weekNo), 6) >= today);
   if (!week) { toast('The current week is not loaded. Press Refresh Current Weeks.'); return; }
   return shareText_(weekShareText_(sanitizePublicRotaWeek_(week), meta));
 }
@@ -418,7 +435,7 @@ async function openMySchedule() { myScheduleOpen = true; await loadFullRota_(); 
 function myScheduleHtml_() {
   const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
   if (!state.latestVersion || !people.length) return '';
-  const current = fullRotaCache && fullRotaCache.versionId === state.latestVersion.VersionID;
+  const current = currentFullRota_();
   let body = '';
   if (myScheduleId && myScheduleOpen && current) {
     const entries = myEntries_();

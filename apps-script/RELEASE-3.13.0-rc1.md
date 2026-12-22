@@ -15,6 +15,7 @@ The scheduling engine is not changed.
 | My schedule, calendar file, share week | Latest Rota tab | No |
 | Backups | Setup tab | Yes |
 | New PINs: 6-8 digits, no easy patterns (old PINs still work) | Admin | Yes |
+| Notes starting with = + - @ are stored as text, never run as a formula (also in 3.12.1) | - | Yes |
 | Public payload no longer carries consultant notes | - | Yes |
 
 ## Swap rules
@@ -52,6 +53,6 @@ The scheduling engine is not changed.
 - Publish or delete any swap draft before rolling back.
 
 ## Testing
-38 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
+40 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
 and desktop sizes with made-up data. Not tested on real Google Apps Script or live data:
 Drive copies, the weekly trigger and the permission prompt in particular.

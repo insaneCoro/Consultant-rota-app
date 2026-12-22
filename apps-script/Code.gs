@@ -4072,7 +4072,7 @@ function backfillAssignmentPeriodIds_(versionToPeriod) {
   }
   if (changed) {
     if (ADMIN_READ_MEMO_) delete ADMIN_READ_MEMO_[SHEETS.RotaAssignments];
-    sh.getRange(1, 1, values.length, headers.length).setValues(values);
+    sh.getRange(1, 1, values.length, headers.length).setValues(sheetSafeRows_(values));
   }
 }
 
@@ -4167,7 +4167,7 @@ function writeArchiveSheet_(archive, sheetName, rows) {
   sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#0f172a').setFontColor('#ffffff');
   if (rows.length) {
     const values = rows.map(r => headers.map(h => r[h] === undefined ? '' : r[h]));
-    sh.getRange(2, 1, values.length, headers.length).setValues(values);
+    sh.getRange(2, 1, values.length, headers.length).setValues(sheetSafeRows_(values));
   }
   sh.autoResizeColumns(1, headers.length);
 }
@@ -4980,6 +4980,14 @@ function appendObject_(sheetName, obj) {
   appendRows_(sheetName, [obj]);
 }
 
+// Google Sheets runs text that starts with "=" (and similar) as a formula. Leave notes
+// come from a public form, so every row is written as plain text: a leading apostrophe
+// tells Sheets "this is text" and is not part of the value when it is read back.
+function sheetSafe_(value) {
+  return typeof value === 'string' && /^\s*[=+\-@]/.test(value) ? "'" + value : value;
+}
+function sheetSafeRows_(rows) { return rows.map(row => row.map(sheetSafe_)); }
+
 function appendRows_(sheetName, objects) {
   if (!objects || !objects.length) return;
   if (ADMIN_READ_MEMO_) delete ADMIN_READ_MEMO_[sheetName];
@@ -4999,7 +5007,7 @@ function appendRows_(sheetName, objects) {
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   perfSheetRead_(1);
   const rows = prepared.map(obj => headers.map(h => obj[h] === undefined ? '' : obj[h]));
-  sh.getRange(sh.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, headers.length).setValues(sheetSafeRows_(rows));
   perfSheetWrite_(rows.length);
   if (sheetAffectsPublicStartup_(sheetName)) invalidatePublicStartupCache_();
   if (sheetName === SHEETS.RotaAssignments) {
@@ -5054,7 +5062,7 @@ function updateRow_(sheetName, idHeader, idValue, patch) {
     const col = headers.indexOf(key);
     if (col !== -1) rowValues[col] = patch[key];
   });
-  sh.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+  sh.getRange(targetRow, 1, 1, headers.length).setValues(sheetSafeRows_([rowValues]));
   perfSheetWrite_(1);
   // An authenticated admin read memo may exist within this request. A write
   // invalidates that sheet snapshot so follow-on reads see the latest data.
@@ -5354,10 +5362,9 @@ function submitSwapRequest(data) {
     const input = data || {};
     const existing = readObjects_(SHEETS.SwapRequests);
     if (existing.filter(x => x.Status === 'Pending').length >= 30) throw new Error('Too many swap requests are waiting. Ask the administrator to review them first.');
-    // The note comes from a public form: a leading = + - @ would make Sheets run it as a formula.
     const swap = { SwapID: makeId_('SW'), ConsultantAID: String(input.ConsultantAID || ''), ConsultantBID: String(input.ConsultantBID || ''),
       PeriodID: latest.PeriodID, WeekA: Number(input.WeekA || 0), WeekB: Number(input.WeekB || 0) || '',
-      Status: 'Pending', Note: String(input.Note || '').replace(/^[\s=+\-@']+/, '').slice(0, 300), SubmittedAt: now_(), DecidedAt: '', DecidedBy: '', VersionID: '' };
+      Status: 'Pending', Note: String(input.Note || '').slice(0, 300), SubmittedAt: now_(), DecidedAt: '', DecidedBy: '', VersionID: '' };
     const plan = swapPlan_(swap);
     const pair = x => [x.ConsultantAID, x.ConsultantBID].map(String).sort().join('|');
     const weeksOf = x => [Number(x.WeekA), Number(x.WeekB)].filter(Boolean);

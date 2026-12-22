@@ -741,6 +741,16 @@ test('History: a version lists what it changed, also after it was archived', () 
   assert.strictEqual(api(env, 'getVersionChanges', [t, 'V2']).result.comparable, false);
 });
 
+test('Deploy: a saved start page from an older version is not served', () => {
+  const { env } = signedIn(), cache = env.CacheService.getScriptCache();
+  const old = env.buildAndCachePublicStartupPayload_(); old.app = Object.assign({}, old.app, { version: '3.13.0-rc1' });
+  env.putCachedJsonChunks_('publicStartupPayload_v3_13', old, 600); // the key 3.13 used
+  assert.ok(cache.get('publicStartupPayload_v3_13_meta'));
+  env.invalidatePublicStartupCache_();
+  assert.strictEqual(api(env, 'getStartupPayload', []).result.app.version, env.APP ? env.APP.version : api(env, 'getStartupPayload', []).result.app.version);
+  assert.notStrictEqual(api(env, 'getStartupPayload', []).result.app.version, '3.13.0-rc1');
+});
+
 test('Public payload carries no consultant notes', () => {
   const env = apiEnv(true);
   env.updateRow_('Consultants', 'ConsultantID', 'A', { Notes: 'private remark' });

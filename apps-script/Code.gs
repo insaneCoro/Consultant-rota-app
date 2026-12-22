@@ -263,7 +263,8 @@ function setupDatabase() {
   return { ok: true, message: 'Database sheets are ready.', sheets: Object.values(SHEETS), url: ss.getUrl() };
 }
 
-const PUBLIC_STARTUP_CACHE_BASE_ = 'publicStartupPayload_v3_13';
+// The version is part of the key, so a new deployment never serves the previous version's saved copy.
+const PUBLIC_STARTUP_CACHE_BASE_ = 'publicStartupPayload_' + APP.version;
 const PUBLIC_STARTUP_CACHE_SECONDS_ = 21600;
 const PUBLIC_STARTUP_CACHE_CHUNK_SIZE_ = 78000;
 

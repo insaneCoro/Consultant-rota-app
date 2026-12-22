@@ -1,6 +1,6 @@
 # Release 3.13.0-rc1
 
-Website: `index.html`, new `features.js`, `sw.js`. Backend: `Code.gs`.
+Website: `index.html`, new `features.js`, `sw.js`, `manifest.webmanifest`, `icons/header-logo-small.png`. Backend: `Code.gs`.
 The scheduling engine is not changed.
 
 ## What is new
@@ -17,6 +17,16 @@ The scheduling engine is not changed.
 | New PINs: 6-8 digits, no easy patterns (old PINs still work) | Admin | Yes |
 | Notes starting with = + - @ are stored as text, never run as a formula (also in 3.12.1) | - | Yes |
 | Public payload no longer carries consultant notes | - | Yes |
+
+## Final polish
+- First load is about 2 MB lighter (small header logo); offline and weak-signal opening work reliably.
+- The first screen opens with "This week": who is on inpatient, and the chosen consultant's duty.
+- Shared week text says when an inpatient post is uncovered, and includes Reserve.
+- A failed screen offers "Try again" instead of loading forever.
+- Form fields have names for screen readers; dialogs work with the keyboard; pop-ups no longer cover the menu.
+- Setup shows backup problems and an overdue weekly backup. Copies from the newest 8 backup days are kept.
+- A damaged or outdated holiday list can no longer overwrite the saved one.
+- No draft can be published if it changes a week that has already finished.
 
 ## Swap rules
 - A swap follows the Manual Edit Off-duty rules: eligible, at least three weeks apart (before and after),
@@ -53,6 +63,6 @@ The scheduling engine is not changed.
 - Publish or delete any swap draft before rolling back.
 
 ## Testing
-40 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
+46 offline tests (`TZ=Asia/Riyadh node apps-script/tests/run.js`) and a browser run at phone
 and desktop sizes with made-up data. Not tested on real Google Apps Script or live data:
 Drive copies, the weekly trigger and the permission prompt in particular.

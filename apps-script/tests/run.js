@@ -459,10 +459,11 @@ test('Swap: restoring the earlier version marks the swap Overwritten', () => {
 });
 
 test('Swap: a draft whose week has started cannot be published', () => {
-  const { env, t } = signedIn(), before = placeMap(liveRows(env).filter(r => r.VersionID === 'V2'));
+  let { env, t } = signedIn(); const before = placeMap(liveRows(env).filter(r => r.VersionID === 'V2'));
   api(env, 'submitSwapRequest', [findSwap(env, 40)]);
   const made = api(env, 'createSwapDraft', [t, api(env, 'getSwapRequests', [t]).result[0].SwapID]).result;
-  env.updateRow_('RotaVersions', 'VersionID', made.versionId, { EffectiveFrom: weekISO(env, 3) });
+  env.__setNow(weekISO(env, 40) + 'T09:00:00+03:00');
+  t = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
   assert.match(api(env, 'publishDraftRota', [t, made.versionId]).error, /already started/);
   assert.strictEqual(env.getLatestVersion_().VersionID, 'V2');
   assert.deepStrictEqual(placeMap(liveRows(env).filter(r => r.VersionID === 'V2')), before);
@@ -510,6 +511,19 @@ test('Swap: a formula-like public note stays text', () => {
   assert.strictEqual(api(env, 'getSwapRequests', [t]).result[0].Note, '=1+1');
 });
 
+test('Website: every offline file exists and is requested with the same version', () => {
+  const root = require('path').join(__dirname, '..', '..'), read = f => fs.readFileSync(require('path').join(root, f), 'utf8');
+  const shell = [...read('sw.js').matchAll(/^  '\.\/([^']+)'/gm)].map(m => m[1]), page = read('index.html');
+  assert.ok(shell.length >= 5);
+  shell.forEach(f => { assert.ok(fs.statSync(require('path').join(root, f.split('?')[0])).size < 200000, f + ' is too large'); assert.ok(page.includes(f), f); });
+});
+
+test('Website: shared week text says when inpatient is uncovered', () => {
+  const f = featureFns(), p = n => [{ id: n, name: n }];
+  const text = f.weekShareText_({ weekNo: 1, teams: [{ teamName: 'M', subTeamNames: ['TCU', 'EMCU'], TCU: p('A'), EMCU: [], OPD: p('B'), Reserve: p('C') }, { teamName: 'S', Team: [] }] }, { StartDate: '2026-07-05', AmendmentNo: 4 });
+  ['TCU: A', 'EMCU: UNCOVERED', 'Reserve: C', 'Inpatient: UNCOVERED', 'Amendment 4'].forEach(x => assert.ok(text.includes(x), x));
+});
+
 test('Website: index.html and features.js never declare the same function', () => {
   const read = f => fs.readFileSync(require('path').join(__dirname, '..', '..', f), 'utf8');
   const names = f => new Set([...read(f).matchAll(/^(?:async )?function (\w+)/gm)].map(m => m[1]));
@@ -522,7 +536,7 @@ test('Holidays: saved, sorted, validated', () => {
   const { env, t } = signedIn();
   assert.strictEqual(api(env, 'saveHolidays', [t, [{ name: 'National Day', date: '2027-09-23' }, { name: 'Founding', date: '2027-02-22' }]]).ok, true);
   assert.deepStrictEqual(api(env, 'getHolidays', [t]).result.map(h => h.date), ['2027-02-22', '2027-09-23']);
-  assert.match(api(env, 'saveHolidays', [t, [{ name: '', date: 'x' }]]).error, /name and a date/);
+  assert.match(api(env, 'saveHolidays', [t, [{ name: '', date: 'x' }]]).error, /name and a valid date/);
 });
 
 test('PIN: weak new PINs are refused, the existing PIN still signs in', () => {
@@ -532,16 +546,69 @@ test('PIN: weak new PINs are refused, the existing PIN still signs in', () => {
   assert.strictEqual(api(env, 'updateAdminPin', [t, '582914']).ok, true);
 });
 
-test('Backup: copies are made and only the newest 8 are kept', () => {
+test('Backup: 8 backup days are kept, and repeated backups in one day never push out older days', () => {
+  const { env, t } = signedIn(), day = n => '2026-12-' + String(n).padStart(2, '0');
+  for (let d = 1; d <= 10; d++) { env.__setNow(day(d) + 'T03:00:00+03:00'); env.runWeeklyBackup(); }
+  const folder = env.__folders['CTU ROTA Backups'], left = () => folder.files.filter(f => !f.trashed).map(f => f.name.slice(21));
+  assert.deepStrictEqual(left().map(n => n.slice(0, 10)), [3, 4, 5, 6, 7, 8, 9, 10].map(day));
+  for (let m = 10; m < 30; m++) { env.__setNow(day(10) + 'T04:' + m + ':00+03:00'); env.runWeeklyBackup(); }
+  assert.strictEqual(left().length, 9, 'first and last copy of the day, plus seven older days');
+  assert.ok(left().includes('2026-12-10 03:00') && left().includes('2026-12-10 04:29') && left().some(n => n.startsWith(day(3))));
+  assert.ok(t);
+});
+
+test('Backup: a failure is reported in Setup, a partial one still counts the database copy', () => {
+  const { env, t } = signedIn(), status = () => api(env, 'getBackupStatus', [t]).result;
+  env.updateRow_('RotaPeriods', 'PeriodID', 'P1', { ArchiveSpreadsheetID: 'ARCH' });
+  env.__copyFails = 'ARCH';
+  assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
+  assert.match(status().problem, /archive was not copied/); assert.strictEqual(status().lastBackupAt, '2026-12-22 12:00');
+  env.__copyFails = 'DB';
+  assert.strictEqual(api(env, 'createBackupNow', [t]).ok, false);
+  assert.match(status().problem, /No backup was made/);
+  env.__copyFails = '';
+  assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
+  assert.strictEqual(status().problem, '');
+  env.PropertiesService.getScriptProperties().setProperty('WEEKLY_BACKUP', 'on');
+  assert.strictEqual(status().overdue, false);
+  env.PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_AT', '2026-12-10 03:00');
+  assert.strictEqual(status().overdue, true);
+});
+
+test('Backup: a folder in the Drive bin is not reused', () => {
+  const { env } = signedIn();
+  env.runWeeklyBackup(); const old = env.__folders['CTU ROTA Backups']; old.trashed = true;
+  env.runWeeklyBackup();
+  assert.notStrictEqual(env.__folders['CTU ROTA Backups'], old);
+  assert.strictEqual(old.files.length, 1);
+});
+
+test('Holidays: damaged, oversized, impossible or outdated lists never overwrite the saved one', () => {
+  const { env, t } = signedIn(), one = [{ name: 'Eid', date: '2027-03-10' }];
+  assert.strictEqual(api(env, 'saveHolidays', [t, one, []]).ok, true);
+  const two = one.concat([{ name: 'X', date: '2027-05-01' }]);
+  assert.match(api(env, 'saveHolidays', [t, two, []]).error, /another screen/);
+  assert.match(api(env, 'saveHolidays', [t, 'x']).error, /not received/);
+  assert.match(api(env, 'saveHolidays', [t, [{ name: 'X', date: '2027-02-31' }]]).error, /valid date/);
+  assert.match(api(env, 'saveHolidays', [t, Array(61).fill(one[0])]).error, /At most 60/);
+  assert.deepStrictEqual(api(env, 'getHolidays', [t]).result, one);
+  env.updateSetting_('Holidays', '[broken');
+  assert.match(api(env, 'getHolidays', [t]).error, /cannot be read/);
+  assert.match(api(env, 'saveHolidays', [t, two, one]).error, /cannot be read/);
+  assert.strictEqual(env.getSetting_('Holidays', ''), '[broken');
+});
+
+test('Publish: no draft of any type can rewrite a finished week', () => {
   const { env, t } = signedIn();
-  let n = 0;
-  const format = env.Utilities.formatDate;
-  env.Utilities.formatDate = (d, tz, f) => f === 'yyyy-MM-dd HH:mm' ? '2026-12-' + String(10 + (++n)) + ' 03:00' : format(d, tz, f);
-  for (let i = 0; i < 10; i++) assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
-  const files = env.__folders['CTU ROTA Backups'].files;
-  assert.strictEqual(files.filter(f => !f.trashed).length, 8);
-  assert.ok(files.filter(f => f.trashed).every(f => f.name < 'Rota database backup 2026-12-13'), 'oldest removed');
-  assert.strictEqual(api(env, 'getBackupStatus', [t]).result.weekly, false);
+  env.updateRow_('Consultants', 'ConsultantID', 'D', { InactiveFrom: '2027-01-10' });
+  env.createStaffingDraftFromDate_('2027-01-10', ['T1'], 'Staffing', 'test');
+  const draft = env.readObjects_('RotaVersions').find(v => v.Status === 'Draft');
+  env.__setNow('2027-02-03T12:00:00+03:00');
+  const later = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
+  assert.match(api(env, 'publishDraftRota', [later, draft.VersionID]).error, /already finished/);
+  assert.strictEqual(env.getLatestVersion_().VersionID, 'V2');
+  env.__setNow('2026-12-22T13:00:00+03:00');
+  assert.strictEqual(api(env, 'publishDraftRota', [t, draft.VersionID]).ok, true, 'in time it publishes normally');
 });
 
 test('Public payload carries no consultant notes', () => {

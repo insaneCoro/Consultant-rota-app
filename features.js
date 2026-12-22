@@ -10,7 +10,8 @@ let fullRotaPromise = null;
 let fairnessView = { team: '', range: 'all', from: '' };
 let holidayState = { list: null, loading: false };
 let swapState = { list: null, loading: false, preview: {} };
-let backupState = { info: null, loading: false };
+let backupState = { info: null, loading: false, failed: false };
+let insightsFailed = '';          // section that could not be loaded
 let myScheduleId = safeLocalGet('rotaMyConsultant') || '';
 let myScheduleOpen = false;
 let swapForm = { a: '', b: '', weekA: '', weekB: '', note: '' };
@@ -135,11 +136,14 @@ function renderInsights() {
   if (!adminUnlocked || !isMainAdmin()) { el.innerHTML = '<div class="card"><h2>Fairness</h2><p class="sub">Sign in as the main admin to see this.</p></div>'; return; }
   const chips = [['fairness', 'Fairness'], ['map', 'Leave map'], ['holidays', 'Holidays'], ['swaps', 'Swaps']]
     .map(([k, label]) => `<button class="btn ${insightsSection === k ? '' : 'secondary'}" onclick="openInsights('${k}')">${label}</button>`).join('');
-  const body = insightsSection === 'fairness' ? fairnessHtml_() : insightsSection === 'map' ? leaveMapHtml_() : insightsSection === 'holidays' ? holidaysHtml_() : swapsAdminHtml_();
+  const body = insightsFailed === insightsSection ? retryHtml_(`openInsights('${insightsSection}')`) : insightsSection === 'fairness' ? fairnessHtml_() : insightsSection === 'map' ? leaveMapHtml_() : insightsSection === 'holidays' ? holidaysHtml_() : swapsAdminHtml_();
   el.innerHTML = `<div class="card"><div class="btns">${chips}</div></div>${body}`;
 }
+function retryHtml_(action) {
+  return `<div class="card"><p class="muted">This could not be loaded.</p><div class="btns"><button class="btn" onclick="${action}">Try again</button></div></div>`;
+}
 async function openInsights(section) {
-  insightsSection = section;
+  insightsSection = section; insightsFailed = '';
   renderInsights();
   try {
     if (!state.latestVersion) return;
@@ -149,7 +153,7 @@ async function openInsights(section) {
       holidayState.list = await adminCall('getHolidays');
     }
     if (section === 'swaps' && backendHas313_()) swapState.list = await adminCall('getSwapRequests');
-  } catch (e) { /* the request already showed its own error */ }
+  } catch (e) { insightsFailed = section; /* the request already showed its own error */ }
   if (currentTab === 'insights' && insightsSection === section) renderInsights();
 }
 
@@ -286,7 +290,7 @@ function holidaysHtml_() {
     <p class="small muted">Eid dates move each year, so add them yourself. A multi-week holiday needs one entry per week.</p></div>`;
 }
 async function persistHolidays_(list) {
-  const r = await adminCall('saveHolidays', list);
+  const r = await adminCall('saveHolidays', list, holidayState.list);
   holidayState.list = r.holidays; toast(r.message); renderInsights();
 }
 function addHoliday() {
@@ -307,6 +311,7 @@ async function removeHoliday(index) {
 // ---------- Swaps (admin side) ----------
 function swapsAdminHtml_() {
   if (!backendHas313_()) return `<div class="card"><h2>Swaps</h2>${upgradeNotice_()}</div>`;
+  if (!state.latestVersion) return '<div class="card"><p class="muted">No official rota yet.</p></div>';
   if (swapState.list === null) return '<div class="card"><p class="muted">Loading swap requests…</p></div>';
   const card = s => {
     const p = swapState.preview[s.SwapID];
@@ -406,21 +411,42 @@ async function shareText_(text) {
   });
 }
 function weekShareText_(week, meta) {
-  const lines = ['CTU ROTA · ' + weekLabel_(meta, week.weekNo)];
+  const lines = ['CTU ROTA · ' + weekLabel_(meta, week.weekNo) + (meta.AmendmentNo ? ' · Amendment ' + meta.AmendmentNo : '')];
   (week.teams || []).forEach(t => {
     lines.push('', t.teamName);
-    Array.from(new Set((t.subTeamNames || []).concat(['Team', 'OPD', 'Off-duty', 'Leave']))).forEach(place => {
+    const posts = inpatientPosts_(t);
+    Array.from(new Set(posts.concat(['Team', 'OPD', 'Off-duty', 'Reserve', 'Leave']))).forEach(place => {
+      if (posts.indexOf(place) !== -1 && !(t[place] || []).length) lines.push(dutyLabel_(place) + ': UNCOVERED');
       if ((t[place] || []).length) lines.push(dutyLabel_(place) + ': ' + t[place].map(p => p.name).join(', '));
     });
   });
   return lines.join('\n');
 }
+// The inpatient posts a team must fill that week.
+function inpatientPosts_(team) { return (team.subTeamNames || []).length ? team.subTeamNames.slice() : ['Team']; }
+function thisWeek_() {
+  const rota = state.latestRota || {}, meta = rota.meta || state.latestVersion, today = todaySaudiISO_();
+  const week = meta && (rota.weeks || []).find(w => rotaWeekStart_(meta, w.weekNo) <= today && addDaysISO_(rotaWeekStart_(meta, w.weekNo), 6) >= today);
+  return week ? { week: sanitizePublicRotaWeek_(week), meta: meta } : null;
+}
+// First thing on the page: who is on inpatient now, and what the chosen consultant is doing.
+function todayHtml_() {
+  const now = thisWeek_(); if (!now) return '';
+  const start = rotaWeekStart_(now.meta, now.week.weekNo);
+  let mine = '';
+  if (myScheduleId) {
+    const duties = mySchedule_(dutyList_(state.latestRota), myScheduleId, todaySaudiISO_());
+    const current = duties.find(d => d.weekNo === Number(now.week.weekNo)), next = duties.find(d => d.weekNo > Number(now.week.weekNo) && isInpatient_(d.place));
+    if (current) mine = `<div class="todayMine"><b>${esc(myName_())}</b>: ${esc(dutyLabel_(current.place))} this week${next ? ` · next inpatient ${esc(shortDate_(next.weekStart))} (${esc(dutyLabel_(next.place))})` : ''}</div>`;
+  }
+  return `<div class="card" id="todayCard"><h2>This week</h2><p class="sub">${esc(shortDate_(start))} – ${esc(shortDate_(addDaysISO_(start, 6)))} · on inpatient</p>${mine}
+    ${(now.week.teams || []).map(t => `<div class="todayTeam"><b>${esc(t.teamName)}</b><br>${inpatientPosts_(t).map(p => `${p === 'Team' ? '' : esc(p) + ': '}${(t[p] || []).length ? t[p].map(x => esc(x.name)).join(', ') : '<span class="pill bad">Uncovered</span>'}`).join(' · ')}</div>`).join('')}
+    <div class="btns"><button class="btn secondary" onclick="shareThisWeek()">Share this week</button></div></div>`;
+}
 function shareThisWeek() {
-  const rota = state.latestRota || {}, meta = rota.meta || state.latestVersion;
-  const today = todaySaudiISO_();
-  const week = (rota.weeks || []).find(w => addDaysISO_(rotaWeekStart_(meta, w.weekNo), 6) >= today);
-  if (!week) { toast('The current week is not loaded. Press Refresh Current Weeks.'); return; }
-  return shareText_(weekShareText_(sanitizePublicRotaWeek_(week), meta));
+  const now = thisWeek_();
+  if (!now) { toast('The current week is not loaded. Press Refresh Current Weeks.'); return; }
+  return shareText_(weekShareText_(now.week, now.meta) + (startupCacheUsed ? '\n\nFrom a saved copy. It may be out of date.' : ''));
 }
 function shareMySchedule() {
   const entries = myEntries_().slice(0, 12);
@@ -444,26 +470,43 @@ function myScheduleHtml_() {
       : '<p class="muted">No upcoming duties.</p>';
   }
   return `<div class="card" id="myScheduleCard"><h2>My schedule</h2><label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">—</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>
-    <div class="btns">${myScheduleId && !(myScheduleOpen && current) ? '<button class="btn" onclick="openMySchedule()">Show my weeks</button>' : ''}<button class="btn secondary" onclick="shareThisWeek()">Share this week</button></div>${body}</div>`;
+    <div class="btns">${myScheduleId && !(myScheduleOpen && current) ? '<button class="btn" onclick="openMySchedule()">Show my weeks</button>' : ''}</div>${body}</div>`;
 }
 
 // ---------- Backups (Setup tab) ----------
 function backupHtml_() {
   if (!backendHas313_()) return `<div class="card"><h2>Backups</h2>${upgradeNotice_()}</div>`;
+  if (backupState.failed) return `<div class="card"><h2>Backups</h2>${retryHtml_('loadBackupStatus_()')}</div>`;
   const b = backupState.info;
-  return `<div class="card"><h2>Backups</h2>${b ? `<p class="sub">Last backup: <b>${esc(b.lastBackupAt || 'none yet')}</b> · Weekly backup: <b>${b.weekly ? 'on' : 'off'}</b></p><p class="small muted">Copies go to the "${esc(b.folder)}" folder in your Google Drive. The newest ${esc(b.keep)} are kept.${b.weekly ? '' : ' To switch weekly backups on, run installWeeklyBackup once in the Apps Script editor.'}</p>` : '<p class="muted">Loading backup status…</p>'}<div class="btns"><button class="btn" onclick="backupNow()">Back up now</button></div></div>`;
+  return `<div class="card"><h2>Backups</h2>${b ? `<p class="sub">Last backup: <b>${esc(b.lastBackupAt || 'none yet')}</b> · Weekly backup: <b>${b.weekly ? 'on' : 'off'}</b></p>${b.overdue ? '<div class="viewNotice dangerText">The weekly backup is overdue. Press Back up now, then run installWeeklyBackup again in the Apps Script editor.</div>' : ''}${b.problem ? `<div class="viewNotice dangerText">Last backup problem: ${esc(b.problem)}</div>` : ''}<p class="small muted">Copies go to the "${esc(b.folder)}" folder in your Google Drive. Copies from the newest ${esc(b.keep)} backup days are kept.${b.weekly ? '' : ' To switch weekly backups on, run installWeeklyBackup once in the Apps Script editor.'}</p>` : '<p class="muted">Loading backup status…</p>'}<div class="btns"><button class="btn" onclick="backupNow()">Back up now</button></div></div>`;
 }
 async function loadBackupStatus_() {
   if (backupState.loading || !backendHas313_()) return;
-  backupState.loading = true;
+  backupState.loading = true; backupState.failed = false;
   try { backupState.info = await adminCall('getBackupStatus'); }
-  catch (e) { /* error already shown */ }
+  catch (e) { backupState.failed = true; /* error already shown */ }
   finally { backupState.loading = false; }
-  if (currentTab === 'settings' && backupState.info) renderSettings();
+  if (currentTab === 'settings') renderSettings();
 }
 async function backupNow() {
-  toast((await adminCall('createBackupNow')).message);
+  try { toast((await adminCall('createBackupNow')).message); } catch (e) { /* shown; the reason also appears below */ }
   backupState.info = null; renderSettings();
+}
+
+// ---------- labels for screen readers ----------
+// Screens are plain HTML strings with "<label>Text</label><input>". Link each pair, and
+// name fields in tables after their column.
+let fieldSeq = 0;
+function linkLabels_(root) {
+  root.querySelectorAll('label:not([for])').forEach(label => {
+    const field = label.nextElementSibling;
+    if (!field || !field.matches('input,select,textarea')) return;
+    if (!field.id) field.id = 'field' + (++fieldSeq);
+    label.htmlFor = field.id;
+  });
+  root.querySelectorAll('td[data-label]').forEach(cell => cell.querySelectorAll('input,select,textarea').forEach(field => {
+    if (!field.getAttribute('aria-label') && !(field.labels || []).length) field.setAttribute('aria-label', cell.getAttribute('data-label'));
+  }));
 }
 
 // ---------- hook into the existing screens ----------
@@ -473,7 +516,7 @@ async function backupNow() {
   renderRota = function () {
     baseRota();
     const first = qs('#tab-rota .card');
-    if (first) first.insertAdjacentHTML('afterend', myScheduleHtml_());
+    if (first) { first.insertAdjacentHTML('beforebegin', todayHtml_()); first.insertAdjacentHTML('beforebegin', myScheduleHtml_()); }
   };
   renderLeave = function () {
     baseLeave();
@@ -484,15 +527,24 @@ async function backupNow() {
     baseSettings();
     if (!adminUnlocked || !isMainAdmin()) return;
     qs('#tab-settings').insertAdjacentHTML('beforeend', backupHtml_());
-    if (!backupState.info) loadBackupStatus_();
+    if (!backupState.info && !backupState.failed) loadBackupStatus_();
   };
   refreshNav = function () {
     baseNav();
     const btn = document.querySelector('nav button[data-tab="insights"]');
     const allowed = adminUnlocked && !!(state.adminSession || {}).isMainAdmin;
     if (btn) btn.classList.toggle('hide', !allowed);
-    if (!allowed) { swapState = { list: null, loading: false, preview: {} }; holidayState = { list: null, loading: false }; backupState = { info: null, loading: false }; renderDraftBanner(); }
+    if (!allowed) { swapState = { list: null, loading: false, preview: {} }; holidayState = { list: null, loading: false }; backupState = { info: null, loading: false, failed: false }; renderDraftBanner(); }
   };
+  const app = qs('#app');
+  if (app && window.MutationObserver) {
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      setTimeout(() => { queued = false; linkLabels_(app); }, 50);
+    }).observe(app, { childList: true, subtree: true });
+  }
   refreshNav();
   render();
 })();

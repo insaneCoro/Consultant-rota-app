@@ -1312,6 +1312,10 @@ function publishDraftRota(adminPin, versionId) {
 
     const samePeriod = !!latest && String(latest.PeriodID) === String(draft.PeriodID);
     const oldRows = samePeriod ? getVersionAssignments_(latest.VersionID) : [], newRows = samePeriod ? getVersionAssignments_(draft.VersionID) : [];
+    // Finished weeks are history. A draft that waited too long must not rewrite them.
+    const thisSundayIso = iso_(startOfWeekSunday_(new Date()));
+    if (samePeriod && compareAssignmentRows_(oldRows, newRows).some(c => c.weekStart && c.weekStart < thisSundayIso))
+      throw new Error('This draft changes a week that has already finished, so it can no longer be published. Delete it and create a new one.');
     // Publish the validated draft first while the document lock is held. If a later archive/period
     // step fails, the catch block reverts it to Draft and restores the old official state.
     const oldOfficials = getRotaVersions_().filter(v => v.Status === 'Official');
@@ -5486,21 +5490,33 @@ function rejectSwap(adminToken, swapId) {
 
 // ---- Holiday list (stored in Settings) ----
 
-function getHolidays(adminToken) {
-  requireAdminPin_(adminToken);
-  try { return JSON.parse(String(getSetting_('Holidays', '[]') || '[]')); }
-  catch (err) { return []; }
+function readHolidays_() {
+  let list = null;
+  try { list = JSON.parse(String(getSetting_('Holidays', '[]') || '[]')); } catch (_) {}
+  // Never show a damaged list as empty: the next save would replace it.
+  if (!Array.isArray(list)) throw new Error('The saved holiday list cannot be read. Check the Holidays row in the Settings sheet. Nothing was changed.');
+  return list;
 }
 
-function saveHolidays(adminToken, list) {
+function getHolidays(adminToken) {
+  requireAdminPin_(adminToken);
+  return readHolidays_();
+}
+
+// previous: the list the screen was showing, so two open screens cannot overwrite each other.
+function saveHolidays(adminToken, list, previous) {
   const session = requireAdminPin_(adminToken);
   setupDatabase();
   const lock = LockService.getDocumentLock();
   lock.waitLock(30000); resetReadMemo_();
   try {
-    const clean = (Array.isArray(list) ? list : []).slice(0, 60).map(h => ({
-      name: String((h && h.name) || '').trim().slice(0, 60), date: String((h && h.date) || '').slice(0, 10) }));
-    if (clean.some(h => !h.name || !/^\d{4}-\d{2}-\d{2}$/.test(h.date))) throw new Error('Each holiday needs a name and a date.');
+    if (!Array.isArray(list)) throw new Error('The holiday list was not received. Nothing was changed.');
+    if (list.length > 60) throw new Error('At most 60 holidays can be saved. Remove old ones first.');
+    if (Array.isArray(previous) && JSON.stringify(previous) !== JSON.stringify(readHolidays_()))
+      throw new Error('The holiday list was changed on another screen. Reload the page, then try again.');
+    const clean = list.map(h => ({ name: String((h && h.name) || '').trim().slice(0, 60), date: String((h && h.date) || '').slice(0, 10) }));
+    const realDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
+    if (clean.some(h => !h.name || !realDate(h.date))) throw new Error('Each holiday needs a name and a valid date.');
     clean.sort((a, b) => a.date.localeCompare(b.date));
     updateSetting_('Holidays', JSON.stringify(clean));
     appendAudit_(session, 'HOLIDAYS_SAVED', 'Settings', 'Holidays', { count: clean.length });
@@ -5511,37 +5527,63 @@ function saveHolidays(adminToken, list) {
 }
 
 // ---- Backups ----
-// Copies the database spreadsheet (and the active period's archive) into a Drive
-// folder owned by the script owner. Only the newest BACKUP_KEEP_ copies of each
-// file are kept; older ones go to the Drive bin.
+// Copies the database spreadsheet (and the active period's archive) into a Drive folder
+// owned by the script owner. Copies from the newest BACKUP_KEEP_ backup days are kept
+// (first and last copy of each day); older ones go to the Drive bin. Counting days, not
+// copies, means repeated backups on one day can never push out the weekly ones.
 
 const BACKUP_FOLDER_ = 'CTU ROTA Backups';
 const BACKUP_KEEP_ = 8;
 
 function backupFolder_() {
+  const props = PropertiesService.getScriptProperties(), savedId = props.getProperty('BACKUP_FOLDER_ID');
+  if (savedId) {
+    try { const saved = DriveApp.getFolderById(savedId); if (!saved.isTrashed()) return saved; } catch (_) {}
+  }
   const found = DriveApp.getFoldersByName(BACKUP_FOLDER_);
-  return found.hasNext() ? found.next() : DriveApp.createFolder(BACKUP_FOLDER_);
+  let folder = null;
+  while (!folder && found.hasNext()) { const f = found.next(); if (!f.isTrashed()) folder = f; }
+  if (!folder) folder = DriveApp.createFolder(BACKUP_FOLDER_);
+  props.setProperty('BACKUP_FOLDER_ID', folder.getId());
+  return folder;
 }
 
-function backupOne_(folder, fileId, prefix, stamp) {
-  DriveApp.getFileById(fileId).makeCopy(prefix + ' ' + stamp, folder);
-  const copies = [], files = folder.getFiles();
+function removeOldBackups_(folder, prefix) {
+  const days = {}, files = folder.getFiles();
   while (files.hasNext()) {
-    const f = files.next();
-    if (f.getName().indexOf(prefix + ' ') === 0) copies.push(f);
+    const f = files.next(), name = f.getName();
+    if (name.indexOf(prefix + ' ') !== 0) continue;
+    const day = name.slice(prefix.length + 1, prefix.length + 11);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) (days[day] = days[day] || []).push(f); // anything else is not ours to remove
   }
-  copies.sort((a, b) => b.getName().localeCompare(a.getName()));
-  copies.slice(BACKUP_KEEP_).forEach(f => f.setTrashed(true));
+  Object.keys(days).sort().reverse().forEach((day, i) => {
+    const copies = days[day].sort((a, b) => a.getName().localeCompare(b.getName()));
+    copies.filter((f, n) => i >= BACKUP_KEEP_ || (n > 0 && n < copies.length - 1)).forEach(f => f.setTrashed(true));
+  });
 }
 
 // Run by the weekly trigger. Public callers cannot reach it (not in the API whitelist).
+// The database copy decides success; later problems are recorded and shown in Setup.
 function runWeeklyBackup() {
+  const props = PropertiesService.getScriptProperties(), problems = [];
   const stamp = Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd HH:mm');
-  const folder = backupFolder_();
-  backupOne_(folder, getDb_().getId(), 'Rota database backup', stamp);
-  const period = getActivePeriod_();
-  if (period && period.ArchiveSpreadsheetID) backupOne_(folder, period.ArchiveSpreadsheetID, 'Rota archive backup', stamp);
-  PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_AT', stamp);
+  const attempt = (label, fn) => { try { fn(); } catch (err) { problems.push(label + ': ' + ((err && err.message) || err)); } };
+  let folder;
+  try {
+    folder = backupFolder_();
+    DriveApp.getFileById(getDb_().getId()).makeCopy('Rota database backup ' + stamp, folder);
+  } catch (err) {
+    props.setProperty('LAST_BACKUP_PROBLEM', stamp + ' - No backup was made: ' + ((err && err.message) || err));
+    throw err;
+  }
+  props.setProperty('LAST_BACKUP_AT', stamp);
+  attempt('The archive was not copied', () => {
+    const period = getActivePeriod_();
+    if (period && period.ArchiveSpreadsheetID) DriveApp.getFileById(period.ArchiveSpreadsheetID).makeCopy('Rota archive backup ' + stamp, folder);
+  });
+  attempt('Old copies were not cleaned up', () => ['Rota database backup', 'Rota archive backup'].forEach(prefix => removeOldBackups_(folder, prefix)));
+  if (problems.length) props.setProperty('LAST_BACKUP_PROBLEM', stamp + ' - ' + problems.join('; '));
+  else props.deleteProperty('LAST_BACKUP_PROBLEM');
   return stamp;
 }
 
@@ -5556,7 +5598,10 @@ function installWeeklyBackup() {
 function getBackupStatus(adminToken) {
   requireAdminPin_(adminToken);
   const props = PropertiesService.getScriptProperties();
-  return { lastBackupAt: props.getProperty('LAST_BACKUP_AT') || '', weekly: props.getProperty('WEEKLY_BACKUP') === 'on', folder: BACKUP_FOLDER_, keep: BACKUP_KEEP_ };
+  const last = props.getProperty('LAST_BACKUP_AT') || '', weekly = props.getProperty('WEEKLY_BACKUP') === 'on';
+  const oldest = iso_(addDays_(new Date(), -8));
+  return { lastBackupAt: last, weekly: weekly, folder: BACKUP_FOLDER_, keep: BACKUP_KEEP_,
+    problem: props.getProperty('LAST_BACKUP_PROBLEM') || '', overdue: weekly && last.slice(0, 10) < oldest };
 }
 
 function createBackupNow(adminToken) {
@@ -5564,9 +5609,9 @@ function createBackupNow(adminToken) {
   const lock = LockService.getDocumentLock();
   lock.waitLock(30000); resetReadMemo_();
   try {
-    const stamp = runWeeklyBackup();
-    appendAudit_(session, 'BACKUP_CREATED', 'Database', stamp, {});
-    return { ok: true, message: 'Backup saved to the "' + BACKUP_FOLDER_ + '" folder in Google Drive.', lastBackupAt: stamp };
+    const stamp = runWeeklyBackup(), problem = PropertiesService.getScriptProperties().getProperty('LAST_BACKUP_PROBLEM') || '';
+    appendAudit_(session, 'BACKUP_CREATED', 'Database', stamp, { problem: problem });
+    return { ok: true, message: 'Database backup saved to the "' + BACKUP_FOLDER_ + '" folder in Google Drive.' + (problem ? ' See the warning in Setup.' : ''), lastBackupAt: stamp };
   } finally {
     lock.releaseLock();
   }

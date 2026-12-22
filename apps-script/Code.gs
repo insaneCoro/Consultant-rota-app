@@ -8,7 +8,7 @@
 const APP = {
   timezone: 'Asia/Riyadh',
   title: 'CTU ROTA',
-  version: '3.14.1'
+  version: '3.14.2'
 };
 
 const SHEETS = {
@@ -43,22 +43,11 @@ const HEADERS = {
   SwapRequests: ['SwapID', 'ConsultantAID', 'ConsultantBID', 'TeamID', 'PeriodID', 'WeekA', 'WeekB', 'Status', 'Note', 'SubmittedAt', 'DecidedAt', 'DecidedBy', 'VersionID', 'OriginalDuties']
 };
 
-function doGet(e) {
-  if (e && e.parameter && e.parameter.page === 'manifest') {
-    return ContentService.createTextOutput(JSON.stringify(WEB_APP_MANIFEST_)).setMimeType(ContentService.MimeType.JSON);
-  }
-  // Apps Script HTML files are referenced by their internal name.
-  // Correct name is usually 'Index'. If the file was accidentally named
-  // 'Index.html', this fallback prevents the common deployment error.
-  try {
-    return renderHtmlFile_('Index');
-  } catch (err) {
-    try {
-      return renderHtmlFile_('Index.html');
-    } catch (err2) {
-      throw new Error('No HTML file named Index was found. In Apps Script, create an HTML file named exactly Index, then paste Index.html content into it.');
-    }
-  }
+// The app lives on the website. This address only answers its API requests (doPost).
+// It must never serve an HTML page: a page served from here can call every function in this
+// file by name, including ones that are not in API_WHITELIST_.
+function doGet() {
+  return ContentService.createTextOutput('CTU ROTA has moved. Please open:\nhttps://insanecoro.github.io/Consultant-rota-app/');
 }
 
 // JSON API for the externally-hosted frontend (GitHub Pages), used instead of google.script.run
@@ -142,6 +131,9 @@ function handleApiRequest_(e) {
   } catch (err) {
     return jsonOutput_({ ok: false, error: (err && err.message) || String(err) });
   } finally {
+    // Changes reach the spreadsheet before the public copies are dropped once more, so a visitor
+    // who opened the app in the middle of a save cannot leave an old copy behind.
+    if (context.cacheInvalidations) { try { SpreadsheetApp.flush(); invalidatePublicStartupCache_(); } catch (_) {} }
     // Accessible via Apps Script > Executions/Logs. No additional Sheets writes.
     try { Logger.log(JSON.stringify({ event: 'rota_api_perf', version: APP.version,
       operation: route, ok: success, durationMs: Date.now() - startedAt,
@@ -222,31 +214,6 @@ const API_WHITELIST_ = {
   getMySwaps: getMySwaps
 };
 
-// Best-effort "Add to Home Screen" support for Android/Chrome. iOS Safari does not read this
-// file directly (it relies on the apple-mobile-web-app meta tags + apple-touch-icon instead).
-const WEB_APP_MANIFEST_ = {
-  name: APP.title,
-  short_name: 'CTU ROTA',
-  start_url: '.',
-  scope: '.',
-  display: 'standalone',
-  background_color: '#01163a',
-  theme_color: '#01163a',
-  icons: []
-};
-
-function renderHtmlFile_(name) {
-  // HtmlService.addMetaTag() only supports the 'viewport' name - any other name throws.
-  // Other meta tags (theme-color, apple-mobile-web-app-capable, etc.) are set directly
-  // as plain <meta> elements in Index.html's <head> instead.
-  return HtmlService.createTemplateFromFile(name)
-    .evaluate()
-    .setTitle(APP.title)
-    // No maximum-scale here on purpose - locking pinch-zoom is an accessibility issue on both iOS and Android.
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
 function setupDatabase() {
   const cache = CacheService.getScriptCache();
   // Versioned cache key: schema/auth changes must be checked after every release upgrade.
@@ -265,7 +232,10 @@ function setupDatabase() {
 
 // The version is part of the key, so a new deployment never serves the previous version's saved copy.
 const PUBLIC_STARTUP_CACHE_BASE_ = 'publicStartupPayload_' + APP.version;
-const PUBLIC_STARTUP_CACHE_SECONDS_ = 21600;
+const PUBLIC_FULL_ROTA_CACHE_BASE_ = 'publicFullRota_' + APP.version;
+const PUBLIC_CACHE_STAMP_KEY_ = 'publicDataStamp';
+const PUBLIC_STARTUP_CACHE_SECONDS_ = 21000; // shorter than the stamp, so no copy outlives the stamp that made it invalid
+const PUBLIC_CACHE_STAMP_SECONDS_ = 21600;
 const PUBLIC_STARTUP_CACHE_CHUNK_SIZE_ = 78000;
 
 // Backward-compatible endpoint for older cached frontends. From v1.9 it returns the
@@ -282,12 +252,18 @@ function getStartupPayload() {
 }
 
 function buildAndCachePublicStartupPayload_() {
-  const payload = buildPublicStartupPayload_();
-  putCachedJsonChunks_(PUBLIC_STARTUP_CACHE_BASE_, payload, PUBLIC_STARTUP_CACHE_SECONDS_);
-  return payload;
+  return buildAndCachePublicViews_().startup;
 }
 
-function buildPublicStartupPayload_() {
+// One set of sheet reads prepares both public views: the start page and the whole rota.
+function buildAndCachePublicViews_() {
+  const stamp = publicDataStamp_(), views = buildPublicViews_(); // stamp first: see putCachedJsonChunks_
+  putCachedJsonChunks_(PUBLIC_STARTUP_CACHE_BASE_, views.startup, PUBLIC_STARTUP_CACHE_SECONDS_, stamp);
+  putCachedJsonChunks_(PUBLIC_FULL_ROTA_CACHE_BASE_, views.fullRota, PUBLIC_STARTUP_CACHE_SECONDS_, stamp);
+  return views;
+}
+
+function buildPublicViews_() {
   // Public startup is deliberately read-only. It does not call setupDatabase(), add
   // columns, seed settings, run migrations, or repair sheets. Schema work remains under
   // Setup -> Safe Repair / Add Missing Columns.
@@ -300,7 +276,10 @@ function buildPublicStartupPayload_() {
   const latestRota = latest
     ? buildRotaWindowFromData_(latest, assignments, teams, consultants, 8)
     : { meta: null, weeks: [], viewMode: 'window', window: null, summary: 'No official rota generated yet.' };
-  return {
+  const fullRota = latest
+    ? buildRotaViewFromData_(latest, assignments.filter(r => String(r.VersionID) === String(latest.VersionID)), teams, consultants)
+    : { meta: null, weeks: [] };
+  const startup = {
     app: { title: APP.title, version: APP.version, timezone: APP.timezone, subTeamFeatureVersion: 9 },
     serverTime: now_(),
     teams: teams,
@@ -309,6 +288,7 @@ function buildPublicStartupPayload_() {
     latestVersion: latest,
     latestRota: latestRota
   };
+  return { startup: startup, fullRota: fullRota };
 }
 
 // The public startup payload needs names, colors and eligibility only. Admin notes
@@ -451,11 +431,9 @@ function getCachedJsonChunks_(baseKey) {
   if (!metaRaw) return null;
   try {
     const meta = JSON.parse(metaRaw);
+    if (String(meta.stamp || '') !== publicDataStamp_()) return null; // the data changed after this copy was built
     const todayKey = Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd');
-    if (String(meta.dateKey || '') !== todayKey) {
-      invalidatePublicStartupCache_();
-      return null;
-    }
+    if (String(meta.dateKey || '') !== todayKey) return null;
     const count = Math.max(0, Number(meta.count || 0));
     if (!count) return null;
     const keys = [];
@@ -465,21 +443,27 @@ function getCachedJsonChunks_(baseKey) {
     if (!json) return null;
     return JSON.parse(json);
   } catch (err) {
-    invalidatePublicStartupCache_();
-    return null;
+    return null; // unreadable copy: the caller builds a new one
   }
 }
 
-function putCachedJsonChunks_(baseKey, value, seconds) {
+// Changes with every write to a sheet the public views use.
+function publicDataStamp_() {
+  return String(CacheService.getScriptCache().get(PUBLIC_CACHE_STAMP_KEY_) || '');
+}
+
+// stamp: the value of publicDataStamp_() from BEFORE the data was read. If somebody saves a change
+// while this copy is being built, the stamps differ and the copy is never used.
+function putCachedJsonChunks_(baseKey, value, seconds, stamp) {
   const cache = CacheService.getScriptCache();
   const json = JSON.stringify(value);
   const chunks = [];
   for (let i = 0; i < json.length; i += PUBLIC_STARTUP_CACHE_CHUNK_SIZE_) chunks.push(json.slice(i, i + PUBLIC_STARTUP_CACHE_CHUNK_SIZE_));
-  invalidatePublicStartupCache_();
+  cache.remove(baseKey + '_meta');
   const entries = {};
   chunks.forEach((chunk, idx) => entries[baseKey + '_part_' + idx] = chunk);
   if (chunks.length) cache.putAll(entries, seconds || PUBLIC_STARTUP_CACHE_SECONDS_);
-  cache.put(baseKey + '_meta', JSON.stringify({ count: chunks.length, createdAt: now_(), dateKey: Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd') }), seconds || PUBLIC_STARTUP_CACHE_SECONDS_);
+  cache.put(baseKey + '_meta', JSON.stringify({ count: chunks.length, createdAt: now_(), stamp: String(stamp || ''), dateKey: Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd') }), seconds || PUBLIC_STARTUP_CACHE_SECONDS_);
 }
 
 function invalidatePublicStartupCache_() {
@@ -487,7 +471,10 @@ function invalidatePublicStartupCache_() {
   // The metadata key is the commit marker. Removing it makes ALL existing parts
   // unreachable to readers; stale chunks expire by their normal TTL. No need to
   // fetch the old metadata and delete potentially many part keys on each write.
-  CacheService.getScriptCache().remove(PUBLIC_STARTUP_CACHE_BASE_ + '_meta');
+  const cache = CacheService.getScriptCache();
+  cache.put(PUBLIC_CACHE_STAMP_KEY_, Utilities.getUuid(), PUBLIC_CACHE_STAMP_SECONDS_);
+  cache.remove(PUBLIC_STARTUP_CACHE_BASE_ + '_meta');
+  cache.remove(PUBLIC_FULL_ROTA_CACHE_BASE_ + '_meta');
 }
 
 function warmPublicStartupCache_() {
@@ -2356,7 +2343,7 @@ function stylePeopleCell_(cell, people) {
 }
 
 function getLatestRotaView() {
-  return getLatestRotaView_();
+  return getCachedJsonChunks_(PUBLIC_FULL_ROTA_CACHE_BASE_) || buildAndCachePublicViews_().fullRota;
 }
 
 function getLatestRotaWindow() {
@@ -3624,35 +3611,7 @@ function getRotaWeekTeamView_(weekNo, teamId) {
 function getLatestRotaView_() {
   const latest = getLatestVersion_();
   if (!latest) return { meta: null, weeks: [] };
-  const rows = getVersionAssignments_(latest.VersionID);
-  const teams = teamMap_();
-  const consultants = consultantMap_();
-  const weekMap = {};
-  rows.forEach(r => {
-    const weekKey = String(r.WeekNo);
-    if (!weekMap[weekKey]) {
-      weekMap[weekKey] = { weekNo: Number(r.WeekNo), period: `${nice_(r.WeekStart)} – ${nice_(r.WeekEnd)}`, periodExport: `${dateOnlyNice_(r.WeekStart)} – ${dateOnlyNice_(r.WeekEnd)}`, teams: {} };
-    }
-    const team = teams[r.TeamID] || { TeamName: r.TeamID, ColorHex: '#0f172a' };
-    const teamName = team.TeamName;
-    if (!weekMap[weekKey].teams[r.TeamID]) {
-      weekMap[weekKey].teams[r.TeamID] = { teamId: r.TeamID, teamName: teamName, teamColor: normalizeHexColor_(team.ColorHex || '#0f172a'), subTeamNames: subTeamNamesForView_(team, r.WeekStart, [r]),
-        scheduledStandardFrom: (!isSubTeamActiveForWeek_(team, r.WeekStart) ? String(team.SubTeamUntil || '').slice(0,10) : ''), scheduledSubTeamsFrom: String(team.SubTeamResumeFrom || '').slice(0,10), weekStart: String(r.WeekStart || '').slice(0,10), Team: [], OPD: [], 'Off-duty': [], Reserve: [], Leave: [], Inactive: [] };
-    }
-    if (hidePublicInactiveAssignment_(r, consultants)) {
-      if (String(r.AssignmentPlace) !== 'Inactive') weekMap[weekKey].teams[r.TeamID].hasHiddenInactiveAssignments = true;
-      return;
-    }
-    const person = personFromAssignment_(r, consultants);
-    if (!weekMap[weekKey].teams[r.TeamID].subTeamNames.length) weekMap[weekKey].teams[r.TeamID].subTeamNames = subTeamNamesForView_(team, r.WeekStart, [r]);
-    weekMap[weekKey].teams[r.TeamID].subTeamNames.forEach(role => { if (!weekMap[weekKey].teams[r.TeamID][role]) weekMap[weekKey].teams[r.TeamID][role] = []; });
-    if (!weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace]) weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace] = [];
-    weekMap[weekKey].teams[r.TeamID][r.AssignmentPlace].push(person);
-  });
-  const weeks = Object.values(weekMap)
-    .sort((a, b) => a.weekNo - b.weekNo)
-    .map(w => Object.assign({}, w, { teams: sortRotaTeamViews_(Object.values(w.teams)) }));
-  return { meta: latest, weeks: weeks };
+  return buildRotaViewFromData_(latest, getVersionAssignments_(latest.VersionID), getTeams_(), readObjects_(SHEETS.Consultants));
 }
 
 
@@ -4371,16 +4330,6 @@ function teamSortOrderMap_() {
   const map = {};
   getTeams_().forEach((t, idx) => map[String(t.TeamID)] = idx + 1);
   return map;
-}
-
-function sortRotaTeamViews_(teamViews) {
-  const order = teamSortOrderMap_();
-  return (teamViews || []).slice().sort((a, b) => {
-    const ao = order[String(a.teamId || a.TeamID || '')] || 999999;
-    const bo = order[String(b.teamId || b.TeamID || '')] || 999999;
-    if (ao !== bo) return ao - bo;
-    return String(a.teamName || a.TeamName || '').localeCompare(String(b.teamName || b.TeamName || ''));
-  });
 }
 
 function getTeamName_(teamId) {

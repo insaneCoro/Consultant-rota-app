@@ -742,14 +742,39 @@ test('History: a version lists what it changed, also after it was archived', () 
 });
 
 test('Deploy: a saved start page from an older version is not served', () => {
-  const { env } = signedIn(), cache = env.CacheService.getScriptCache();
-  const old = env.buildAndCachePublicStartupPayload_(); old.app = Object.assign({}, old.app, { version: '3.13.0-rc1' });
-  env.putCachedJsonChunks_('publicStartupPayload_v3_13', old, 600); // the key 3.13 used
-  assert.ok(cache.get('publicStartupPayload_v3_13_meta'));
-  env.invalidatePublicStartupCache_();
-  assert.strictEqual(api(env, 'getStartupPayload', []).result.app.version, env.APP ? env.APP.version : api(env, 'getStartupPayload', []).result.app.version);
+  const { env } = signedIn(), old = env.buildPublicViews_().startup;
+  old.app.version = '3.13.0-rc1';
+  env.putCachedJsonChunks_('publicStartupPayload_v3_13', old, 600, env.publicDataStamp_()); // the key 3.13 used
   assert.notStrictEqual(api(env, 'getStartupPayload', []).result.app.version, '3.13.0-rc1');
 });
+
+test('Whole rota: opening the app prepares it, a change drops it, and it never lags behind', () => {
+  const { env, t } = signedIn(), view = () => api(env, 'getLatestRotaView', []).result, fresh = () => plain(env.getLatestRotaView_());
+  api(env, 'getStartupPayload', []);
+  const read = env.readObjectsNoRepair_; let reads = 0;
+  env.readObjectsNoRepair_ = name => { reads++; return read(name); };
+  assert.deepStrictEqual(view(), fresh()); assert.strictEqual(reads, 0, 'served from the prepared copy');
+  const before = view().meta.VersionID;
+  publishSwap(env, t, findSwap(env, 40));
+  assert.deepStrictEqual(view(), fresh()); assert.ok(reads > 0); assert.notStrictEqual(view().meta.VersionID, before);
+  env.updateRow_('Consultants', 'ConsultantID', 'A', { Name: 'New name' });
+  assert.ok(JSON.stringify(view()).includes('New name'));
+});
+
+test('Whole rota: a copy built while somebody saves is never served', () => {
+  const { env } = signedIn(), build = env.buildPublicViews_;
+  env.buildPublicViews_ = () => { const old = build(); env.updateRow_('Consultants', 'ConsultantID', 'A', { Name: 'Saved meanwhile' }); env.buildPublicViews_ = build; return old; };
+  api(env, 'getLatestRotaView', []);
+  assert.ok(JSON.stringify(api(env, 'getLatestRotaView', []).result).includes('Saved meanwhile'));
+  assert.ok(JSON.stringify(api(env, 'getStartupPayload', []).result).includes('Saved meanwhile'));
+});
+
+test('Old address: only a text note, never a page that could call the script', () => {
+  const { env } = signedIn();
+  env.HtmlService = new Proxy({}, { get: () => { throw new Error('No HTML may be served'); } });
+  assert.ok(env.doGet({ parameter: {} }));
+});
+
 
 test('Deploy tool: reads both sign-in formats, replaces only the Code file, needs the web app settings', () => {
   const d = require('../../tools/deploy-backend.js'), want = { client_id: 'i', client_secret: 's', refresh_token: 'r' };

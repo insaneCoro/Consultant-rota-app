@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.15.2">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.2">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.2">
+  <link rel="manifest" href="manifest.webmanifest?v=3.15.3">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.3">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.3">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -319,7 +319,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.2" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.3" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -429,7 +429,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.15.2',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.15.3',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -705,7 +705,9 @@ function isMainAdmin(){ return !!(state.adminSession && state.adminSession.isMai
 function isTeamSubAdmin(){ return !!(state.adminSession && state.adminSession.role === 'TeamAdmin'); }
 function adminScopeText(){ const s=state.adminSession||{}; return s.isMainAdmin ? 'Main Admin · All teams' : `${s.name || 'Team Sub-admin'} · ${s.teamName || s.teamId || 'Assigned team'}`; }
 function allTeamOptions(currentTeamId='', includeBlank=false){ const list = (state.allTeams && state.allTeams.length ? state.allTeams : state.teams).filter(t=>t.Active==='Yes'); return (includeBlank?'<option value="">—</option>':'') + list.map(t=>`<option value="${esc(t.TeamID)}"${selAttr(t.TeamID,currentTeamId)}>${esc(t.TeamName)}</option>`).join(''); }
-function consultantsByTeam(teamId){ return state.consultants.filter(c=>c.TeamID===teamId && (!c.InactiveFrom || c.CurrentStatus !== 'Inactive')); }
+// Left for good: off every list and name picker. The record stays, so finished weeks keep the name.
+function gone_(c){ const from=String(c.InactiveFrom||'').slice(0,10); return from?from<=todaySaudiISO_():String(c.CurrentStatus||'').trim().toLowerCase()==='inactive'; }
+function consultantsByTeam(teamId){ return state.consultants.filter(c=>c.TeamID===teamId && !gone_(c)); }
 function consultantOptionsForSubTeam_(teamId,index,weekStart) {
   const allowed=consultantsByTeam(teamId).filter(c=>{
     const v=String(c.SubTeamAssignment||'Any');
@@ -714,17 +716,13 @@ function consultantOptionsForSubTeam_(teamId,index,weekStart) {
   return '<option value="">—</option>'+allowed.map(c=>`<option value="${esc(c.ConsultantID)}">${esc(c.Name)}</option>`).join('');
 }
 function consultantOptions(teamId, includeBlank=true){
-  let list = teamId ? consultantsByTeam(teamId) : state.consultants;
+  let list = teamId ? consultantsByTeam(teamId) : state.consultants.filter(c=>!gone_(c));
   return (includeBlank?'<option value="">—</option>':'') + list.map(c=>`<option value="${esc(c.ConsultantID)}">${esc(c.Name)}</option>`).join('');
 }
 function todaySaudiISO_(){ return new Date(Date.now()+3*3600000).toISOString().slice(0,10); }
 function consultantOptionsSelected(teamId, selectedId, includeBlank=true, activeLeaveOnly=false){
   let list = teamId ? consultantsByTeam(teamId) : state.consultants;
-  if(activeLeaveOnly) {
-    const now = todaySaudiISO_();
-    list = list.filter(c=>String(c.CurrentStatus||'').toLowerCase()!=='inactive' &&
-      (!c.InactiveFrom || String(c.InactiveFrom).slice(0,10)>now));
-  }
+  if(activeLeaveOnly) list = list.filter(c=>!gone_(c));
   return (includeBlank?'<option value="">—</option>':'') + list.map(c=>`<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, selectedId)}>${esc(c.Name)}</option>`).join('');
 }
 function editorConsultantNameOptions(teamId, role=''){
@@ -1166,9 +1164,7 @@ function daysText_(n){ return n+(n===1?' day':' days'); }
 
 // One page: your name once, then the form (leave, or a swap from features.js), then your requests.
 function renderLeave(){
-  const canAsk=id=>(state.consultants||[]).some(c=>String(c.ConsultantID)===String(id) &&
-    String(c.CurrentStatus||'').toLowerCase()!=='inactive' &&
-    (!c.InactiveFrom || String(c.InactiveFrom).slice(0,10)>todaySaudiISO_()));
+  const canAsk=id=>(state.consultants||[]).some(c=>String(c.ConsultantID)===String(id) && !gone_(c));
   if(!leaveDraft.consultantId) leaveDraft.consultantId=safeLocalGet('rotaMyConsultant');
   if((state.consultants||[]).length && !canAsk(leaveDraft.consultantId)) leaveDraft.consultantId='';
   const editing=editingLeaveId && userLeaveCache.find(x=>x.LeaveID===editingLeaveId);
@@ -1346,7 +1342,7 @@ async function openAdminPage(page){
 }
 function backToAdminHtml_(){ return `<button class="backBtn" onclick="showTab('admin')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Admin</button>`; }
 function adminHints_(){
-  const active=(state.consultants||[]).filter(c=>c.CurrentStatus!=='Inactive').length, drafts=(state.rotaVersions||[]).filter(v=>v.Status==='Draft').length;
+  const active=(state.consultants||[]).filter(c=>!gone_(c)).length, drafts=(state.rotaVersions||[]).filter(v=>v.Status==='Draft').length;
   const start=state.latestVersion&&state.latestVersion.StartDate, open=(state.latestConflicts||[]).filter(c=>!start||!Number(c.WeekNo)||publicWeekEndISO_(weekStartISO_(start,Number(c.WeekNo)))>=todaySaudiISO_()).length;
   return {consultants:String(active),teams:String(activeTeams().length),users:String((state.adminUsers||[]).length||''),versions:drafts?drafts+' draft':state.latestVersion?'Amendment '+state.latestVersion.AmendmentNo:'',warnings:open?String(open):''};
 }
@@ -1372,8 +1368,7 @@ function renderAdmin(){
 }
 const ADMIN_PAGES_={
   consultants:()=>`<div class="card"><h2>Consultants</h2><p class="sub">Tap a name to change it.</p>${renderConsultantsList()}</div>
-    <details class="card foldCard"><summary>Add a consultant</summary><label>Name</label><input id="consultantName" placeholder="Dr. Name"><div class="dateRow"><div><label>Team</label><select id="consultantTeam" onchange="updateAddConsultantSubTeam_()">${teamOptions(true)}</select></div><div><label>Active from</label><input type="date" id="activeFrom"></div></div><div id="consultantSubTeamSetting"><label>Inpatient sub-team</label><select id="consultantSubTeam"><option value="Any">Any sub-team</option></select><p class="small muted">A fixed sub-team only limits inpatient weeks. OPD and Off-duty stay open.</p></div><div class="dateRow"><div><label>Can be Off-duty</label><select id="canOff"><option>Yes</option><option>No</option></select></div><div><label>Color</label><input type="color" id="consultantColor" value="#2563eb"></div></div><label>Notes (optional)</label><input id="consultantNotes"><div class="btns"><button class="btn" onclick="addConsultant()">Add consultant</button></div><p class="small muted">Adding or moving someone during a rota makes a draft for you to review. Nothing goes live until you publish it.</p></details>
-    <details class="card foldCard"><summary>Someone is leaving</summary><label>Consultant</label><select id="inactiveConsultant">${consultantOptions('', true)}</select><div class="dateRow"><div><label>Inactive from</label><input type="date" id="inactiveFrom"></div><div><label>Reason (optional)</label><input id="inactiveNote"></div></div><div class="btns"><button class="btn secondary" onclick="previewInactive()">Show effect</button><button class="btn bad" onclick="confirmInactive()">Mark inactive</button></div><div id="inactivePreview"></div></details>`,
+    <details class="card foldCard"><summary>Add a consultant</summary><label>Name</label><input id="consultantName" placeholder="Dr. Name"><div class="dateRow"><div><label>Team</label><select id="consultantTeam" onchange="updateAddConsultantSubTeam_()">${teamOptions(true)}</select></div><div><label>Active from</label><input type="date" id="activeFrom"></div></div><div id="consultantSubTeamSetting"><label>Inpatient sub-team</label><select id="consultantSubTeam"><option value="Any">Any sub-team</option></select><p class="small muted">A fixed sub-team only limits inpatient weeks. OPD and Off-duty stay open.</p></div><div class="dateRow"><div><label>Can be Off-duty</label><select id="canOff"><option>Yes</option><option>No</option></select></div><div><label>Color</label><input type="color" id="consultantColor" value="#2563eb"></div></div><label>Notes (optional)</label><input id="consultantNotes"><div class="btns"><button class="btn" onclick="addConsultant()">Add consultant</button></div><p class="small muted">Adding or moving someone during a rota makes a draft for you to review. Nothing goes live until you publish it.</p></details>`,
   teams:()=>`<div class="card"><h2>Teams</h2><p class="sub">Tap a team to change it. Teams appear in the order of their number, lowest first.</p>${renderTeamsList()}<div id="existingTeamSubEditor" class="previewBox hide"></div></div>
     <details class="card foldCard"><summary>Add a team</summary><label>Team name</label><input id="teamName" placeholder="Team A"><label>Inpatient posts</label><select id="teamType" onchange="updateCreateTeamPriorityOptions_()"><option value="Standard">One inpatient post</option><option value="SubTeam">Two sub-teams, one post each</option></select><div id="newTeamSubFields" class="hide"><div class="dateRow"><div><label>First sub-team</label><input id="teamSubName1" value="TCU" maxlength="60" oninput="updateCreateTeamPriorityOptions_()"></div><div><label>Second sub-team</label><input id="teamSubName2" value="EMCU" maxlength="60" oninput="updateCreateTeamPriorityOptions_()"></div></div><label>When only one consultant is available, cover</label><select id="teamOnePriority"><option value="">Main Admin chooses by week</option></select></div><div class="dateRow"><div><label>Place in the list</label><input type="number" id="teamOrder" min="0" step="1" placeholder="10"></div><div><label>Color</label><input type="color" id="teamColor" value="#0f172a"></div></div><div class="btns"><button class="btn" onclick="addTeam()">Add team</button></div><p class="small muted">Weeks already published do not change.</p></details>
     ${subTeamChoiceTeamOptions_()?`<details class="card foldCard"><summary>Only one consultant available in a week</summary><p class="small muted">Choose which sub-team that person covers. It is used the next time the rota is worked out; published weeks do not change.</p><label>Team</label><select id="subCoverageTeam" onchange="updateSubCoverageChoices()">${subTeamChoiceTeamOptions_()}</select><div class="dateRow"><div><label>Week starting (Sunday)</label><input id="subCoverageWeek" type="date"></div><div><label>Cover</label><select id="subCoverageRole">${subTeamCoverageRoles_()}</select></div></div><div class="btns"><button class="btn" onclick="saveSubTeamWeekCoverage()">Save</button></div></details>`:''}`,
@@ -1542,7 +1537,7 @@ function updateConsultantSubTeamForRow_(id) {
 function renderConsultantsList(){
   const people=(state.consultants||[]).slice().sort((a,b)=>String(a.Name).localeCompare(String(b.Name)));
   if(!people.length) return '<p class="muted">No consultants yet.</p>';
-  const gone=c=>c.CurrentStatus==='Inactive', row=c=>{
+  const gone=gone_, row=c=>{
     const id=esc(c.ConsultantID), team=(state.teams||[]).find(t=>t.TeamID===c.TeamID)||{}, subs=String(team.SubTeamConfig||'').split(',').map(x=>x.trim());
     const meta=[team.TeamType==='SubTeam'&&/^SubTeam[12]$/.test(c.SubTeamAssignment||'')?subs[c.SubTeamAssignment==='SubTeam1'?0:1]+' only':'', c.CanOffDuty==='No'?'no Off-duty':'', c.InactiveFrom?(gone(c)?'since ':'leaves ')+niceDate_(c.InactiveFrom):''].filter(Boolean).join(' · ');
     return `<details class="person"><summary><i class="dot" style="background:${esc(cleanColor(c.ColorHex,'#2563eb'))}"></i><span class="personName">${esc(c.Name)}</span><span class="personMeta">${esc(meta)}</span></summary>
@@ -1552,12 +1547,12 @@ function renderConsultantsList(){
       <div class="dateRow"><div><label>Status</label><select id="cStatus-${id}">${statusOptions(c.CurrentStatus)}</select></div><div></div></div>
       <div class="dateRow"><div><label>Active from</label><input type="date" id="cActiveFrom-${id}" value="${esc(c.ActiveFrom || '')}"></div><div><label>Inactive from</label><input type="date" id="cInactiveFrom-${id}" value="${esc(c.InactiveFrom || '')}"></div></div>
       <label>Notes (only administrators see them)</label><input id="cNotes-${id}" value="${esc(c.Notes || '')}">
-      <div class="btns"><button class="btn" onclick="saveConsultantSettings('${id}')">Save</button></div></details>`; };
+      <div class="btns"><button class="btn" onclick="saveConsultantSettings('${id}')">Save</button>${gone(c)||c.InactiveFrom?'':`<button class="btn secondary" onclick="openRemove_('${id}')">Remove…</button>`}</div><div id="remove-${id}"></div></details>`; };
   const teams=(state.teams||[]).filter(t=>people.some(c=>!gone(c)&&c.TeamID===t.TeamID)), old=people.filter(gone);
   const orphans=people.filter(c=>!gone(c)&&!teams.some(t=>t.TeamID===c.TeamID));
   return teams.map(t=>{ const own=people.filter(c=>!gone(c)&&c.TeamID===t.TeamID); return `<h3 class="groupHead">${esc(t.TeamName)} <span class="muted">${own.length}</span></h3>${own.map(row).join('')}`; }).join('')
     +(orphans.length?`<h3 class="groupHead">No team</h3>${orphans.map(row).join('')}`:'')
-    +(old.length?`<details class="fold"><summary>Inactive (${old.length})</summary>${old.map(row).join('')}</details>`:'');
+    +(old.length?`<details class="fold"><summary>Removed (${old.length})</summary><p class="small muted">Not shown to consultants. Their names stay in the weeks they worked. To bring someone back, set Status to Active and clear Inactive from.</p>${old.map(row).join('')}</details>`:'');
 }
 function readSubNames_(a,b){
   return [qs(a)?.value.trim()||'',qs(b)?.value.trim()||''];
@@ -1587,7 +1582,7 @@ function openExistingSubTeamEditor(id){
   if(!team || !panel) return;
   const names=String(team.SubTeamConfig||'').split(',');
   const mode=team.TeamType==='SubTeam'?'SubTeam':'Standard';
-  const eligible = (state.consultants||[]).filter(c=>c.TeamID===id && c.CurrentStatus!=='Inactive');
+  const eligible = (state.consultants||[]).filter(c=>c.TeamID===id && !gone_(c));
   const consultantCount=(state.consultants||[]).filter(c=>c.TeamID===id).length;
   const defaultDate = nextSundayDateISO_();
   const effectiveDate = team.SubTeamFrom || defaultDate;
@@ -1877,16 +1872,32 @@ async function rearrangeRotaFromWeek(){
   toast(r.message);
   await refreshAdminState({auditChanged:true});
 }
-async function previewInactive(){
-  const data={ConsultantID:qs('#inactiveConsultant').value,InactiveFrom:qs('#inactiveFrom').value,Notes:qs('#inactiveNote').value};
-  const r=await adminCall('previewInactivity',data); qs('#inactivePreview').innerHTML=renderImpact(r);
+// Removing someone: finished weeks keep the name, coming weeks are shared out again in a draft.
+function openRemove_(id){
+  const el=qs(`#remove-${id}`), c=state.consultants.find(x=>x.ConsultantID===id); if(!el || !c) return;
+  if(el.innerHTML){ el.innerHTML=''; return; }
+  const from=nextSundayDateISO_();
+  el.innerHTML=`<div class="previewBox"><h3>Remove ${esc(c.Name)}</h3><p class="small muted">The name stays in the weeks before this date and disappears from the lists once it has come. The weeks after it are shared out again as a draft, for you to check and publish.</p>
+    <label>Away for good from</label><input type="date" id="removeFrom-${id}" min="${from}" value="${from}"><div class="btns"><button class="btn secondary" onclick="previewRemove_('${id}')">Show effect</button><button class="btn bad" onclick="removeConsultant_('${id}')">Remove</button></div><div id="removePreview-${id}"></div></div>`;
 }
-async function confirmInactive(){
-  const data={ConsultantID:qs('#inactiveConsultant').value,InactiveFrom:qs('#inactiveFrom').value,Notes:qs('#inactiveNote').value};
-  if(!data.ConsultantID || !data.InactiveFrom){ toast('Select consultant and inactive date.'); return; }
-  if(typeof subTeamGuard_==='function' && !(await subTeamGuard_(data.ConsultantID,{InactiveFrom:data.InactiveFrom,CurrentStatus:'Inactive'}))) return;
-  if(!(await confirmModal('Confirm inactivity and amend future rota if needed?'))) return;
-  const r=await adminCall('confirmInactivity',data); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
+// The current week has started, so it never changes here.
+function removeDate_(id){
+  const from=qs(`#removeFrom-${id}`).value;
+  if(!from || from<nextSundayDateISO_()){ toast('Choose '+niceDate_(nextSundayDateISO_())+' or later. This week has already started.'); return ''; }
+  return from;
+}
+async function previewRemove_(id){
+  const from=removeDate_(id); if(!from) return;
+  const r=await adminCall('previewInactivity',{ConsultantID:id,InactiveFrom:from}); qs(`#removePreview-${id}`).innerHTML=renderImpact(r);
+}
+async function removeConsultant_(id){
+  const c=state.consultants.find(x=>x.ConsultantID===id), from=removeDate_(id); if(!c || !from) return;
+  if(typeof subTeamGuard_==='function' && !(await subTeamGuard_(id,{InactiveFrom:from,CurrentStatus:'Inactive'}))) return;
+  if(!(await confirmModal(`Remove ${c.Name} from ${niceDate_(from)}? Earlier weeks keep the name.`,'Remove'))) return;
+  const r=await adminCall('confirmInactivity',{ConsultantID:id,InactiveFrom:from,Notes:''});
+  await refreshAdminState({rotaChanged:true,auditChanged:true});
+  if(r.version){ await openAdminPage('versions'); toast('Now check the draft and publish it. Until then, '+c.Name+' is missing from the coming weeks.'); }
+  else toast(r.message);
 }
 
 // The Requests tab: leave here, swaps in features.js (main administrator only).
@@ -1934,11 +1945,7 @@ function renderLeaveHistoryCard(l){
 }
 // What-if leave check: read-only simulation. It never creates a leave request and never changes the rota.
 function whatIfConsultants_(){
-  const today=new Date().toISOString().slice(0,10);
-  return (state.adminConsultants&&state.adminConsultants.length?state.adminConsultants:(state.consultants||[])).filter(c=>{
-    const inactiveFrom=String(c.InactiveFrom||'').slice(0,10);
-    return String(c.CurrentStatus||'').toLowerCase()!=='inactive' && !(inactiveFrom && inactiveFrom<=today);
-  });
+  return (state.adminConsultants&&state.adminConsultants.length?state.adminConsultants:(state.consultants||[])).filter(c=>!gone_(c));
 }
 function renderLeaveWhatIf_(){
   const w=state.leaveWhatIf||{}, list=whatIfConsultants_();
@@ -2029,7 +2036,7 @@ async function amendApprovedLeaveReq(id){
 async function cancelApprovedLeaveReq(id){ const note=await promptModal('Reason for cancelling this approved leave?',''); if(note===null)return; if(!(await confirmModal((await swapNote_(id,{action:'cancel'}))+'Cancel this approved leave and regenerate the rota from the affected week onward?'))) return; const r=await adminCall('cancelApprovedLeave',id,note); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
 function renderImpact(r){
   const cls = r.level==='Conflict'?'bad':r.level==='Warning'?'warn':r.level==='Safe'?'ok':'blue';
-  return `<div class="previewBox"><span class="pill ${cls}">${esc(r.level || r.status)}</span><p>${esc(r.summary || '')}</p>${renderLeaveOutlook(r.outlook)}${r.preview && r.preview.length ? '<details class="fold"><summary>Week by week</summary>'+r.preview.map(p=>`<div class="teamblock"><b>Week ${esc(weekNum_(p.weekNo))}</b><div class="small muted">${esc(p.period)}</div>${(p.Team||[]).length||!(p.TCU||p.EMCU)?`<div class="assignment"><b>Inpatient:</b> ${list(p.Team)}</div>`:''}${['TCU','EMCU'].map(role=>p[role]?`<div class="assignment"><b>${esc(role)}:</b> ${list(p[role])}</div>`:'').join('')}${(p.Reserve||[]).length?`<div class="assignment"><b>Previously published duty:</b> ${list(p.Reserve)}</div>`:''}<div class="assignment"><b>OPD:</b> ${list(p.OPD)}</div><div class="assignment"><b>Off-duty:</b> ${list(p['Off-duty'])}</div><div class="assignment"><b>Leave:</b> ${list(p.Leave)}</div>${(p.Inactive||[]).length?`<div class="assignment"><b>Inactive:</b> ${list(p.Inactive)}</div>`:''}</div>`).join('')+'</details>' : ''}${r.conflicts && r.conflicts.length ? `<h3>Warnings</h3><ul>${r.conflicts.map(c=>`<li>Week ${esc(weekNum_(c.WeekNo))}: ${esc(conflictText_(c))}</li>`).join('')}</ul>` : ''}</div>`;
+  return `<div class="previewBox"><span class="pill ${cls}">${esc(r.level || r.status)}</span><p>${esc(r.summary || '')}</p>${renderLeaveOutlook(r.outlook)}${r.preview && r.preview.length ? '<details class="fold"><summary>Week by week</summary>'+r.preview.map(p=>`<div class="teamblock"><b>Week ${esc(weekNum_(p.weekNo))}</b><div class="small muted">${esc(p.period)}</div>${(p.Team||[]).length||!(p.TCU||p.EMCU)?`<div class="assignment"><b>Inpatient:</b> ${list(p.Team)}</div>`:''}${['TCU','EMCU'].map(role=>p[role]?`<div class="assignment"><b>${esc(role)}:</b> ${list(p[role])}</div>`:'').join('')}${(p.Reserve||[]).length?`<div class="assignment"><b>Previously published duty:</b> ${list(p.Reserve)}</div>`:''}<div class="assignment"><b>OPD:</b> ${list(p.OPD)}</div><div class="assignment"><b>Off-duty:</b> ${list(p['Off-duty'])}</div><div class="assignment"><b>Leave:</b> ${list(p.Leave)}</div>${(p.Inactive||[]).length?`<div class="assignment"><b>Inactive:</b> ${list(p.Inactive)}</div>`:''}</div>`).join('')+'</details>' : ''}${r.conflicts && r.conflicts.length ? `<details class="fold"${r.conflicts.length>3?'':' open'}><summary>Warnings (${r.conflicts.length})</summary><ul>${r.conflicts.map(c=>`<li>Week ${esc(weekNum_(c.WeekNo))}: ${esc(conflictText_(c))}</li>`).join('')}</ul></details>` : ''}</div>`;
 }
 
 
@@ -2087,7 +2094,7 @@ function editorNames_(boxId){ const el=qs('#'+boxId); return el?el.value.split(/
 function editorTeam_(teamId){ return ((state.editorWeek&&state.editorWeek.teams)||[]).find(t=>String(t.teamId)===String(teamId)); }
 function editorPeople_(t){
   const posts=editorPosts_(t), key=n=>n.toLowerCase(), away=(t.Leave||[]).concat(t.Inactive||[]).map(p=>key(typeof p==='string'?p:p.name||''));
-  const names=consultantsByTeam(t.teamId).filter(c=>c.CurrentStatus!=='Inactive').map(c=>c.Name), seen=names.map(key);
+  const names=consultantsByTeam(t.teamId).map(c=>c.Name), seen=names.map(key);
   posts.forEach(p=>editorNames_(p.box).forEach(n=>{ if(!seen.includes(key(n))){ seen.push(key(n)); names.push(n); } }));
   return names.map(n=>({name:n,at:posts.filter(p=>editorNames_(p.box).some(x=>key(x)===key(n))).map(p=>p.box)})).filter(p=>p.at.length||!away.includes(key(p.name)));
 }
@@ -2252,6 +2259,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.15.2" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.15.3" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

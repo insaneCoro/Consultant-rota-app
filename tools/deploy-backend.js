@@ -10,12 +10,14 @@ const API = 'https://script.googleapis.com/v1/projects/';
 
 const tidy = s => String(s || '').replace(/\r\n/g, '\n').trim();
 const versionOf = source => (String(source).match(/version: '([^']+)'/) || [])[1] || '';
-// Accepts the files written by clasp 2 and clasp 3.
+// Accepts the files written by clasp 2 and clasp 3, also when copying from a terminal added line
+// breaks, curly quotes or text around them. The values themselves never contain spaces.
 function readSignIn(text) {
-  let j; try { j = JSON.parse(text); } catch (e) { throw new Error('CLASPRC_JSON is missing or is not complete JSON. Copy the whole file again.'); }
-  const t = (j.tokens && j.tokens.default) || j.token || {}, c = j.oauth2ClientSettings || {};
-  const out = { client_id: t.client_id || c.clientId, client_secret: t.client_secret || c.clientSecret, refresh_token: t.refresh_token };
-  if (!out.client_id || !out.client_secret || !out.refresh_token) throw new Error('CLASPRC_JSON has no usable sign-in. Run clasp login again.');
+  const flat = String(text || '').replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, '');
+  const pick = (...names) => { for (const n of names) { const m = flat.match(new RegExp('"' + n + '":"([^"]+)"')); if (m) return m[1]; } return ''; };
+  const out = { client_id: pick('client_id', 'clientId'), client_secret: pick('client_secret', 'clientSecret'), refresh_token: pick('refresh_token') };
+  const missing = Object.keys(out).filter(k => !out[k]);
+  if (missing.length) throw new Error('CLASPRC_JSON has ' + flat.length + ' characters but no ' + missing.join(', ') + '. Run "cat ~/.clasprc.json" again and copy all of it.');
   return out;
 }
 // The live project with only its Code file replaced.

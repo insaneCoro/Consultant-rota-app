@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.14.3">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.3">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.3">
+  <link rel="manifest" href="manifest.webmanifest?v=3.14.4">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.4">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.4">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -298,7 +298,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.14.3" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.14.4" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -415,7 +415,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.14.3',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.14.4',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -2110,6 +2110,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.14.3" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.14.4" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

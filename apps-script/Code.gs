@@ -8,7 +8,7 @@
 const APP = {
   timezone: 'Asia/Riyadh',
   title: 'CTU ROTA',
-  version: '3.14.3'
+  version: '3.14.4'
 };
 
 const SHEETS = {
@@ -5137,8 +5137,8 @@ function runHealthCheck(adminToken) {
     });
     const backup = getBackupStatus(adminToken), backupIssues = [];
     if (!backup.lastBackupAt) backupIssues.push('No backup has been made yet.');
-    if (!backup.weekly) backupIssues.push('Weekly backups are off.');
-    if (backup.overdue) backupIssues.push('The weekly backup is overdue. Last backup: ' + backup.lastBackupAt + '.');
+    if (!backup.weekly) backupIssues.push('Automatic backups are off.');
+    if (backup.overdue) backupIssues.push('The monthly backup is overdue. Last backup: ' + backup.lastBackupAt + '.');
     if (backup.problem) backupIssues.push(backup.problem);
     const check = (name, details) => ({ name: name, ok: !details.length, details: details.slice(0, 10), more: Math.max(0, details.length - 10) });
     return { checkedAt: now_(), amendmentNo: latest.AmendmentNo, periodName: latest.PeriodName || '', checks: [
@@ -5493,7 +5493,7 @@ function saveHolidays(adminToken, list, previous) {
 // Copies the database spreadsheet (and the active period's archive) into a Drive folder
 // owned by the script owner. Copies from the newest BACKUP_KEEP_ backup days are kept
 // (first and last copy of each day); older ones go to the Drive bin. Counting days, not
-// copies, means repeated backups on one day can never push out the weekly ones.
+// copies, means repeated backups on one day can never push out the monthly ones.
 
 const BACKUP_FOLDER_ = 'CTU ROTA Backups';
 const BACKUP_KEEP_ = 8;
@@ -5525,9 +5525,17 @@ function removeOldBackups_(folder, prefix) {
   });
 }
 
-// Run by the weekly trigger. Public callers cannot reach it (not in the API whitelist).
-// The database copy decides success; later problems are recorded and shown in Setup.
+// Run by the trigger every Friday; makes one copy a month, normally on the first Friday.
+// It keeps this name because the installed trigger calls it. After a failed or incomplete
+// backup the next Friday tries again. Not in the API whitelist.
 function runWeeklyBackup() {
+  const props = PropertiesService.getScriptProperties(), last = props.getProperty('LAST_BACKUP_AT') || '';
+  if (last.slice(0, 7) === iso_(new Date()).slice(0, 7) && !props.getProperty('LAST_BACKUP_PROBLEM')) return 'This month already has a backup.';
+  return makeBackup_();
+}
+
+// The database copy decides success; later problems are recorded and shown in Setup.
+function makeBackup_() {
   const props = PropertiesService.getScriptProperties(), problems = [];
   const stamp = Utilities.formatDate(new Date(), APP.timezone, 'yyyy-MM-dd HH:mm');
   const attempt = (label, fn) => { try { fn(); } catch (err) { problems.push(label + ': ' + ((err && err.message) || err)); } };
@@ -5550,19 +5558,20 @@ function runWeeklyBackup() {
   return stamp;
 }
 
-// Run ONCE from the Apps Script editor to start weekly backups.
+// Run ONCE from the Apps Script editor to start the monthly backups.
 function installWeeklyBackup() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'runWeeklyBackup').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('runWeeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(3).create();
   PropertiesService.getScriptProperties().setProperty('WEEKLY_BACKUP', 'on');
-  return 'Weekly backup scheduled. First copy made: ' + runWeeklyBackup();
+  return 'Monthly backup scheduled (first Friday of the month). First copy made: ' + makeBackup_();
 }
 
 function getBackupStatus(adminToken) {
   requireAdminPin_(adminToken);
   const props = PropertiesService.getScriptProperties();
   const last = props.getProperty('LAST_BACKUP_AT') || '', weekly = props.getProperty('WEEKLY_BACKUP') === 'on';
-  const oldest = iso_(addDays_(new Date(), -8));
+  const oldest = iso_(addDays_(new Date(), -38)); // first Friday to first Friday is at most 35 days
+  // 'weekly' = the automatic backup is on (name kept for the website).
   return { lastBackupAt: last, weekly: weekly, folder: BACKUP_FOLDER_, keep: BACKUP_KEEP_,
     lastCheck: props.getProperty('LAST_BACKUP_CHECK') || '',
     problem: props.getProperty('LAST_BACKUP_PROBLEM') || '', overdue: weekly && last.slice(0, 10) < oldest };
@@ -5617,7 +5626,7 @@ function createBackupNow(adminToken) {
   const lock = LockService.getDocumentLock();
   lock.waitLock(30000); resetReadMemo_();
   try {
-    const stamp = runWeeklyBackup(), problem = PropertiesService.getScriptProperties().getProperty('LAST_BACKUP_PROBLEM') || '';
+    const stamp = makeBackup_(), problem = PropertiesService.getScriptProperties().getProperty('LAST_BACKUP_PROBLEM') || '';
     appendAudit_(session, 'BACKUP_CREATED', 'Database', stamp, { problem: problem });
     return { ok: true, message: 'Database backup saved to the "' + BACKUP_FOLDER_ + '" folder in Google Drive.' + (problem ? ' See the warning in Setup.' : ''), lastBackupAt: stamp };
   } finally {

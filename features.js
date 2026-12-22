@@ -459,7 +459,7 @@ function downloadMyCalendar() {
 }
 // ---------- Calendar that updates itself ----------
 // Address of the calendar helper (apps-script/calendar). While it is empty, the calendar file is offered instead.
-const CALENDAR_HELPER_URL = '';
+const CALENDAR_HELPER_URL = 'https://script.google.com/macros/s/AKfycbwUf_49wDWSKtv7-70Ij5mk2AdFUTHk2v3A-5oCjnEnxSi954C7hGrvH5tmoU5Nrgn9Kg/exec';
 let calendarIds = null, calendarIdsLoading = false;
 // Consultants whose calendar is ready. Asked once per visit, only when My weeks is open.
 async function loadCalendarIds_() {

@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.13.0">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.13.0">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.13.0">
+  <link rel="manifest" href="manifest.webmanifest?v=3.14.0">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.14.0">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.14.0">
   <style>
     :root{
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -136,7 +136,6 @@
     th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
     th{font-size:11px;color:#475569;background:#f8fafc;text-transform:uppercase;letter-spacing:.5px;font-weight:800}
     .scroll{overflow:auto}
-    .week{border-left:4px solid var(--brand-2);position:relative}
     .teamblock{border:1px solid var(--line);border-radius:var(--radius-md);padding:10px 12px;margin:8px 0;background:#fbfbfd}
     .teamHead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
     .teamSquare{width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;flex:none;box-shadow:0 2px 6px rgba(0,0,0,.18)}
@@ -211,6 +210,9 @@
 
     /* v1.9 non-blocking startup and seven-team rendering */
     .startupSkeleton{display:grid;gap:10px}
+    .namechip.mine{outline:2px solid var(--gold);outline-offset:0}.namechip.mine::before{content:"★";margin-right:4px}
+    .todoRow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+    .checkRow{padding:9px 0;border-top:1px solid var(--line);font-size:14px}.checkRow ul{margin:6px 0 0;padding-left:20px}
     .skeletonLine{height:14px;border-radius:8px;background:linear-gradient(90deg,#eef1f6 25%,#f8fafc 50%,#eef1f6 75%);background-size:200% 100%;animation:skeletonMove 1.2s linear infinite}
     .skeletonLine.short{width:42%}.skeletonLine.medium{width:70%}.skeletonBlock{height:86px;border-radius:14px}
     @keyframes skeletonMove{to{background-position:-200% 0}}
@@ -222,9 +224,22 @@
     .modalCard:focus{outline:none}
     @media(min-width:900px){.toast{bottom:12px}}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
-    .todayTeam{padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.5}
-    .todayTeam:first-of-type{border-top:0}
-    .todayMine{background:var(--gold-soft);border-radius:var(--radius-sm);padding:10px 12px;margin:8px 0;font-size:14px}
+    .cardTop{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.cardTop h2{margin:0}.cardTop .sub{margin:2px 0 0 12px}
+    .iconBtn{border:1px solid var(--line);background:none;color:var(--ink);border-radius:var(--radius-sm);width:44px;height:44px;flex:none;display:grid;place-items:center}.iconBtn svg{width:19px;height:19px}
+    .myDuty{background:var(--gold-soft);border-radius:var(--radius-md);padding:12px 14px;margin:12px 0 4px}.myDuty b{display:block;font-size:22px;line-height:1.2}.myDuty span{font-size:13px;color:var(--ink)}
+    .duties{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:10px}
+    .duty>span{display:block;font-size:11px;font-weight:700;color:var(--muted)}.duty .namechip{margin:4px 6px 0 0;padding:3px 9px}.duty .dangerText{font-size:13px}
+    .teamLine{display:flex;align-items:center;gap:7px;font-weight:800;font-size:13px;margin-top:12px}.teamLine i{width:10px;height:10px;border-radius:3px;box-shadow:0 0 0 1px var(--line)}
+    .weekRow{border-top:1px solid var(--line);padding:12px 0}.weekRow:last-child{padding-bottom:0}
+    .weekHead,.weekRow summary{display:flex;align-items:center;gap:8px;font-size:14px}.weekRow summary{cursor:pointer;list-style:none;min-height:28px}.weekRow summary::-webkit-details-marker{display:none}
+    .weekRow summary::after{content:'';width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);flex:none;margin:0 4px}.weekRow[open] summary::after{transform:rotate(-135deg)}
+    .weekNo{font-size:12px;color:var(--muted)}.weekHead b,.weekNo,.weekTags .pill{white-space:nowrap}.weekRow summary b{white-space:nowrap}.weekTags{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end}.pill.mineTag{background:var(--gold-soft);color:var(--ink)}
+    .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--bg-alt);border:1px solid var(--line);border-radius:var(--radius-md);padding:3px;margin-bottom:12px}
+    .seg button{border:0;background:none;color:var(--muted);font-weight:800;font-size:13.5px;min-height:40px;border-radius:var(--radius-sm)}.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:var(--shadow-card)}
+    main{width:100%}
+    @media(min-width:900px){.duties{grid-template-columns:repeat(4,1fr)}nav button{flex:none;min-height:48px}.seg{max-width:360px}}
+    .teamFilter{margin-bottom:12px}
+    .rotaFoot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;color:var(--muted);padding:0 4px}.linkBtn{border:0;background:none;color:var(--ink);font-weight:700;font-size:13px;text-decoration:underline;min-height:44px}
   .compactTable{width:100%;border-collapse:collapse;font-size:12px}
     .compactTable th,.compactTable td{padding:8px 6px;text-align:center;border-bottom:1px solid var(--line)}
     .compactTable th:first-child,.compactTable td:first-child{text-align:left;position:sticky;left:0;background:#fff}
@@ -243,7 +258,7 @@
     .mapCell.red{background:var(--bad-bg);color:#8c1e18}
     .mapCell.critical{background:#8c1e18;color:#fff}
     .mapCell.pending{border-style:dashed;border-color:#334155}
-    .myList{margin-top:10px;max-height:320px;overflow:auto}
+    .myList{margin-top:10px}
     .myRow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
     .shareText{width:100%;box-sizing:border-box;font-family:inherit;font-size:13px}
   /* Dark mode: colours only. Buttons keep their own colours; text and surfaces change. */
@@ -275,7 +290,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.13.0" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.14.0" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -343,9 +358,9 @@ let adminUnlocked = !!adminToken;
 try{ state.adminSession=JSON.parse(safeSessionGet('rotaAdminSession')||'null'); }catch(_){ state.adminSession=null; }
 let adminDataLoaded = false;
 const recentApiTimings = [];
-function recordApiTiming_(name, ms, ok, attempts){
+function recordApiTiming_(name, ms, ok, attempts, serverMs){
   // In-memory only. No API arguments, PIN, token, consultant data, or URLs.
-  recentApiTimings.unshift({name:name, ms:Math.round(ms), ok:!!ok, attempts:attempts});
+  recentApiTimings.unshift({name:name, ms:Math.round(ms), serverMs:serverMs, ok:!!ok, attempts:attempts});
   if(recentApiTimings.length>20) recentApiTimings.length=20;
 }
 let adminDataLoading = false;
@@ -392,7 +407,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.13.0',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.14.0',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -476,8 +491,9 @@ function apiLoadingMessage(fn){
   const map={
     getBootstrap:'Loading CTU ROTA…', getStartupPayload:'Loading CTU ROTA…', loginAdmin:'Signing in…', logoutAdminSession:'Signing out…', getLatestRotaWindow:'Loading current weeks…', getLatestRotaView:'Loading full rota…', getAdminData:'Loading admin panel…',
     checkLeaveAvailability:'Checking leave overlap…', previewLeaveWhatIf:'Checking what-if leave…', submitLeaveRequest:'Submitting leave request…', updateLeaveRequest:'Updating leave request…',
-    exportLatestRota:'Preparing latest rota download…', startNewRota:'Creating draft rota…', createDraftRota:'Creating draft rota…', publishDraftRota:'Publishing draft rota…', approveLeave:'Approving leave…', amendApprovedLeave:'Amending approved leave…', rejectLeave:'Rejecting leave…', cancelApprovedLeave:'Cancelling approved leave…',
-    saveAdminUser:'Saving sub-admin…', archiveHistoricalAssignments:'Archiving historical assignments…', getAuditLog:'Loading audit log…', getRotaWeekList:'Loading rota weeks…', getRotaWeekTeamView:'Loading selected week…', publishManualEditedWeek:'Publishing manual edit…'
+    exportLatestRota:'Preparing latest rota download…', createDraftRota:'Creating draft rota…', publishDraftRota:'Publishing draft rota…', approveLeave:'Approving leave…', amendApprovedLeave:'Amending approved leave…', rejectLeave:'Rejecting leave…', cancelApprovedLeave:'Cancelling approved leave…',
+    saveAdminUser:'Saving sub-admin…', archiveHistoricalAssignments:'Archiving historical assignments…', getAuditLog:'Loading audit log…', getRotaWeekList:'Loading rota weeks…', getRotaWeekTeamView:'Loading selected week…', publishManualEditedWeek:'Publishing manual edit…',
+    getLeaveSwapImpact:'Checking approved swaps…', runHealthCheck:'Checking the rota…', checkLatestBackup:'Opening the newest backup…', createBackupNow:'Making a backup…', getVersionChanges:'Comparing versions…'
   };
   return map[fn] || 'Working…';
 }
@@ -502,10 +518,11 @@ function requestApi(fn, args, options={}){
     'getLatestRotaView','getAdminData','getAdminSession','getAdminLeaveData','getRotaWeekList',
     'getRotaWeekTeamView','getLeaveRequestsForConsultant','getAuditLog',
     'getAssignmentStorageSummary','previewLeaveWhatIf',
-    'getDraftComparison','getSwapRequests','previewSwap','getHolidays','getBackupStatus']);
+    'getDraftComparison','getSwapRequests','previewSwap','getHolidays','getBackupStatus',
+    'getLeaveSwapImpact','getMySwaps','getAdminTodo','runHealthCheck','getVersionChanges']);
   const safeRetry=readOnly.has(fn);
   const startedAt=Date.now();
-  let attempts=0, succeeded=false;
+  let attempts=0, succeeded=false, serverMs;
   const timeoutMs=safeRetry?60000:150000;
   const perform=async(attempt)=>{
     attempts++;
@@ -528,7 +545,7 @@ function requestApi(fn, args, options={}){
         err.retryable=true;throw err;
       }
       if(!response.ok)throw new Error(response.error||'Request failed.');
-      succeeded=true;
+      succeeded=true; serverMs=response.ms;
       // Stays on screen until closed: an approved swap was changed by this action.
       if(response.result&&response.result.swapWarning&&typeof showError==='function')showError(response.result.swapWarning);
       return response.result;
@@ -547,7 +564,7 @@ function requestApi(fn, args, options={}){
     if(showToast){ if(typeof showError==='function')showError(message); else toast(message); }
     throw new Error(message);
   }).finally(()=>{
-    recordApiTiming_(fn,Date.now()-startedAt,succeeded,attempts);
+    recordApiTiming_(fn,Date.now()-startedAt,succeeded,attempts,serverMs);
     if(showOverlay)setLoading(false);
   });
 }
@@ -791,7 +808,6 @@ async function ensureLatestRotaLoaded(full=false, refresh=false){
     state.latestRota.viewMode = full ? 'full' : 'window';
     state.latestRota.notLoaded = false;
     state.latestVersion = state.latestRota.meta || state.latestVersion;
-    if(full && rotaTeamFilter==='ALL_CURRENT' && activeTeams().length>1) rotaTeamFilter=activeTeams()[0].TeamID;
     normalizeRotaTeamFilter_();
     saveCurrentStartupCache_();
     updateVersionLine();
@@ -964,43 +980,29 @@ function sanitizePublicRotaWeek_(week) {
 }
 
 function renderRota(){
-  const meta = (state.latestRota && state.latestRota.meta) || state.latestVersion;
-  const allWeeks = (state.latestRota && state.latestRota.weeks) || [];
-  const weeks = rotaFilteredWeeks(allWeeks).map(sanitizePublicRotaWeek_);
-  const useDesktopTable = window.matchMedia('(min-width:900px)').matches;
-  const isWindow = state.latestRota && state.latestRota.viewMode === 'window';
-  const isFull = state.latestRota && state.latestRota.viewMode === 'full';
-  const summary = state.latestRota && state.latestRota.summary;
-  const exportBox = state.latestExport ? renderExportReadyBox(state.latestExport) : '';
-  const filterBar = allWeeks.length ? `<div class="card"><label>Rota view</label><select onchange="onRotaTeamFilterChange(this)">${rotaTeamFilterOptions()}</select><p class="small muted">For multiple teams, the default view shows all teams for the current week. Choose one team to browse all eight weeks quickly.</p></div>` : '';
+  const rota = state.latestRota || {}, meta = rota.meta || state.latestVersion;
+  const allWeeks = rota.weeks || [], isFull = rota.viewMode === 'full';
+  const wide = window.matchMedia('(min-width:900px)').matches;
+  // On a phone the current week is already shown in the card above the list.
+  const now = !wide && !isFull && typeof thisWeek_ === 'function' ? thisWeek_() : null;
+  const weeks = rotaFilteredWeeks(allWeeks).filter(w=>!now || Number(w.weekNo)!==Number(now.week.weekNo)).map(sanitizePublicRotaWeek_);
   const needsBackendUpgrade=(state.teams||[]).some(t=>t.TeamType==='SubTeam') && Number((state.app||{}).subTeamFeatureVersion||0)<9;
   const backendNotice=needsBackendUpgrade ? '<div class="viewNotice dangerText">This screen is connected to an older rota backend, or is showing cached data. Update and deploy the matching Code.gs, then refresh. Sub-team changes cannot be verified until the backend is updated.</div>' : '';
-  const sync = startupRefreshing ? `<div class="syncNote"><span class="syncDot"></span>Updating the live rota in the background…</div>` : '';
-  const notice = allWeeks.length && isWindow ? `<div class="viewNotice">${esc(summary || 'Showing current week and upcoming weeks. Use View Full 52-Week Rota if you need the complete rota.')} ${sync}</div>` : (sync ? `<div class="viewNotice">${sync}</div>` : '');
+  const sync = startupRefreshing ? '<div class="syncNote"><span class="syncDot"></span>Updating…</div>' : '';
   const body = rotaLoading || (startupRefreshing && !allWeeks.length)
-    ? '<div class="card startupSkeleton"><div class="skeletonLine short"></div><div class="skeletonLine medium"></div><div class="skeletonLine skeletonBlock"></div><div class="skeletonLine skeletonBlock"></div></div>'
-    : !allWeeks.length
-      ? `<div class="card"><p class="muted">${meta ? 'The current rota window is not available yet.' : 'Generate a rota from the Admin tab.'}</p></div>`
-      : useDesktopTable
-        ? renderRotaTable(weeks)
-        : weeks.map(renderWeekCard).join('');
+    ? '<div class="startupSkeleton"><div class="skeletonLine medium"></div><div class="skeletonLine skeletonBlock"></div><div class="skeletonLine skeletonBlock"></div></div>'
+    : !allWeeks.length ? `<p class="muted">${meta ? 'The rota could not be shown yet. Reload the app.' : 'No rota has been published yet.'}</p>`
+    : !weeks.length ? '<p class="muted">No more weeks in this rota period.</p>'
+    : wide ? renderRotaTable(weeks) : weeks.map(renderWeekRow_).join('');
   qs('#tab-rota').innerHTML = `
-    <div class="card">
-      <h2>Latest Rota</h2>
-      ${meta ? `<p class="sub"><b>${esc(meta.PeriodName || 'Active rota period')}</b> · Amendment No. ${esc(meta.AmendmentNo)} · ${esc(meta.StartDate)} to ${esc(meta.EndDate)}</p>` : `<p class="sub">No rota generated yet.</p>`}
-      ${notice}
-      ${backendNotice}
-      <div class="btns">
-        <button class="btn blue" onclick="downloadLatest()" ${meta?'':'disabled'}>Prepare Latest Rota Download</button>
-        ${meta ? (isFull
-          ? `<button class="btn secondary" onclick="ensureLatestRotaLoaded(true,true)">Refresh Full Rota</button><button class="btn secondary" onclick="refreshRotaWindow()">Back to Current Weeks</button>`
-          : `<button class="btn secondary" onclick="ensureLatestRotaLoaded(true,true)">View Full 52-Week Rota</button><button class="btn secondary" onclick="refreshRotaWindow()">Refresh Current Weeks</button>`)
-          : ''}
-      </div>
+    <div class="card" id="rotaList">
+      <h2 class="listHead"><span>${isFull ? 'All weeks' : wide ? 'This week and next' : 'Coming weeks'}</span></h2>
+      ${sync}${backendNotice}
+      <div id="rotaBody">${activeTeams().length>1 && allWeeks.length ? `<select class="teamFilter" aria-label="Team" onchange="onRotaTeamFilterChange(this)">${rotaTeamFilterOptions()}</select>` : ''}${body}</div>
+      ${meta && allWeeks.length ? `<div class="btns" id="rotaRange">${isFull ? '<button class="btn secondary" onclick="refreshRotaWindow()">Show only the coming weeks</button>' : '<button class="btn secondary" onclick="ensureLatestRotaLoaded(true,true)">Show the whole rota</button>'}</div>` : ''}
     </div>
-    ${filterBar}
-    ${exportBox}
-    ${body}
+    ${state.latestExport ? renderExportReadyBox(state.latestExport) : ''}
+    ${meta ? `<div class="rotaFoot"><span>${esc(meta.PeriodName || 'Rota')} · Amendment ${esc(meta.AmendmentNo)}</span><button class="linkBtn" onclick="downloadLatest()">Download as Word</button></div>` : ''}
   `;
 }
 function renderExportReadyBox(r){
@@ -1036,33 +1038,47 @@ function renderTeamRoleBlock_(t){
     </div>
   </div>`;
 }
-function renderWeekCard(w){
-  return `<div class="card week"><h3>Week ${esc(w.weekNo)}</h3><p class="sub">${esc(w.period)}</p>${w.teams.map(renderTeamRoleBlock_).join('')}</div>`;
+// One coming week on a phone. With several teams each week opens on a tap.
+function renderWeekRow_(w){
+  const teams=w.teams||[], start=weekStartISO_(state.latestVersion&&state.latestVersion.StartDate,w.weekNo);
+  const mine=teams.length>1 && typeof myDutyIn_==='function' ? myDutyIn_(w) : '', gap=teams.some(teamHasGap_);
+  const head=`<b>${esc(shortRange_(start))}</b>${gap&&mine?'':`<span class="weekNo">Week ${esc(w.weekNo)}</span>`}<span class="weekTags">${gap?'<span class="pill bad">Uncovered</span>':''}${mine?`<span class="pill mineTag">★ ${esc(mine)}</span>`:''}</span>`;
+  const inside=teams.map(t=>compactTeam_(t,teams.length>1)).join('');
+  return teams.length>1 ? `<details class="weekRow"><summary>${head}</summary>${inside}</details>` : `<div class="weekRow"><div class="weekHead">${head}</div>${inside}</div>`;
+}
+function shortRange_(start){
+  const d=iso=>new Date(iso+'T00:00:00Z'), end=d(start); end.setUTCDate(end.getUTCDate()+6);
+  const f=x=>x.toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+  return f(d(start))+' – '+f(end);
+}
+// A week that still needs an amendment or a new draft keeps the full block with its explanations.
+function teamNeedsNote_(t){
+  const roles=t.subTeamNames||[];
+  return !!(t.hasHiddenInactiveAssignments || (t.Reserve||[]).length || (roles.length && ((t.scheduledStandardFrom && t.weekStart>=t.scheduledStandardFrom) || ((t.Team||[]).length && !roles.some(x=>(t[x]||[]).length)))));
+}
+function teamHasGap_(t){ const roles=t.subTeamNames||[]; return teamNeedsNote_(t) ? false : (roles.length ? roles : ['Team']).some(x=>!(t[x]||[]).length); }
+function compactTeam_(t,named){
+  const title=named ? `<div class="teamLine"><i style="background:${esc(cleanColor(t.teamColor,'#0f172a'))}"></i>${esc(t.teamName)}</div>` : '';
+  if(teamNeedsNote_(t)) return title+renderTeamRoleBlock_(t);
+  const roles=(t.subTeamNames||[]).length ? t.subTeamNames : ['Team'];
+  const duty=(label,people,must)=>`<div class="duty"><span>${esc(label)}</span><div>${(people||[]).length ? people.map(chip).join('') : must ? '<b class="dangerText">Uncovered</b>' : '<span class="muted">—</span>'}</div></div>`;
+  return `${title}<div class="duties">${roles.map(x=>duty(x==='Team'?'Inpatient':x,t[x],true)).join('')}${duty('OPD',t.OPD)}${duty('Off-duty',t['Off-duty'])}${(t.Leave||[]).length?duty('Leave',t.Leave):''}</div>`;
 }
 function list(arr){ return arr && arr.length ? arr.map(chip).join(' ') : '<span class="muted">—</span>'; }
 function normalizeRotaTeamFilter_(){
   const teams=activeTeams();
   const valid=teams.some(t=>t.TeamID===rotaTeamFilter);
-  if(rotaTeamFilter==='ALL' || rotaTeamFilter==='ALL_CURRENT' || valid) return;
-  rotaTeamFilter = teams.length>1 ? 'ALL_CURRENT' : (teams[0] ? teams[0].TeamID : 'ALL');
+  if((rotaTeamFilter==='ALL' && teams.length>1) || valid) return;
+  rotaTeamFilter = teams.length>1 ? 'ALL' : (teams[0] ? teams[0].TeamID : 'ALL');
   safeLocalSet(ROTA_FILTER_CACHE_KEY, rotaTeamFilter);
 }
 function rotaFilteredWeeks(weeks){
   normalizeRotaTeamFilter_();
   if(rotaTeamFilter==='ALL') return weeks;
-  if(rotaTeamFilter==='ALL_CURRENT'){
-    const current=state.latestRota&&state.latestRota.window&&Number(state.latestRota.window.currentWeek);
-    const selected=(weeks||[]).find(w=>Number(w.weekNo)===current) || (weeks||[])[0];
-    return selected ? [selected] : [];
-  }
   return weeks.map(w=>Object.assign({}, w, { teams: w.teams.filter(t=>t.teamId===rotaTeamFilter) })).filter(w=>w.teams.length);
 }
 function rotaTeamFilterOptions(){
-  const teams=activeTeams();
-  const multi=teams.length>1;
-  return (multi ? '<option value="ALL_CURRENT"'+(rotaTeamFilter==='ALL_CURRENT'?' selected':'')+'>All teams — current week</option>' : '') +
-    teams.map(t=>`<option value="${esc(t.TeamID)}"${rotaTeamFilter===t.TeamID?' selected':''}>${esc(t.TeamName)} — all loaded weeks</option>`).join('') +
-    (multi ? '<option value="ALL"'+(rotaTeamFilter==='ALL'?' selected':'')+'>All teams — all loaded weeks (slower)</option>' : '');
+  return `<option value="ALL"${selAttr('ALL',rotaTeamFilter)}>All teams</option>`+activeTeams().map(t=>`<option value="${esc(t.TeamID)}"${selAttr(t.TeamID,rotaTeamFilter)}>${esc(t.TeamName)}</option>`).join('');
 }
 function onRotaTeamFilterChange(sel){ rotaTeamFilter = sel.value; safeLocalSet(ROTA_FILTER_CACHE_KEY, rotaTeamFilter); renderRota(); }
 function renderInpatientCell_(team){
@@ -1090,10 +1106,10 @@ function renderRotaTable(weeks){
       </tr>`);
     });
   });
-  return `<div class="card"><div class="scroll"><table class="rotaTable">
+  return `<div class="scroll"><table class="rotaTable">
     <tr><th>Week</th><th>Team</th><th>Inpatient</th><th>OPD</th><th>Off-duty</th><th>Leave</th></tr>
     ${rows.join('')}
-  </table></div></div>`;
+  </table></div>`;
 }
 async function downloadLatest(){
   const r = await call('exportLatestRota');
@@ -1255,7 +1271,7 @@ function renderUserLeaveCheck(r){
 function renderPerfDiagnostics_(){
   if(!recentApiTimings.length)return '<p class="small muted">No requests recorded in this page session yet.</p>';
   const rows=recentApiTimings.slice(0,15);
-  return `<div class="scroll"><table><tr><th>Action</th><th>Duration</th><th>Calls</th><th>Result</th></tr>${rows.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.ms)} ms</td><td>${esc(x.attempts)}</td><td>${x.ok?'OK':'Failed'}</td></tr>`).join('')}</table></div>`;
+  return `<div class="scroll"><table><tr><th>Action</th><th>Total wait</th><th>Of which Google</th><th>Calls</th><th>Result</th></tr>${rows.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.ms)} ms</td><td>${x.serverMs==null?'-':esc(x.serverMs)+' ms'}</td><td>${esc(x.attempts)}</td><td>${x.ok?'OK':'Failed'}</td></tr>`).join('')}</table></div>`;
 }
 function refreshPerfDiagnostics_(){
   const target=qs('#perfDiagBody');if(target)target.innerHTML=renderPerfDiagnostics_();
@@ -1292,8 +1308,7 @@ function renderAdmin(){
       <details class="adminPanel"><summary>Rota Periods, Versions & Archive</summary><div class="adminPanelBody"><div class="card"><h2>Rota Periods and Amendments</h2><p class="sub">Each rota period has its own amendment numbering. New periods begin at Amendment 1. Archived periods remain available for audit and controlled restoration.</p>${renderVersionsList()}</div>${renderAssignmentStoragePanel()}</div></details>
       <details class="adminPanel"><summary>Mark Consultant Inactive</summary><div class="adminPanelBody"><div class="card"><h2>Mark Consultant Inactive</h2><label>Consultant</label><select id="inactiveConsultant">${consultantOptions('', true)}</select><div class="row"><div><label>Inactive from</label><input type="date" id="inactiveFrom"></div><div><label>Reason / note</label><input id="inactiveNote"></div></div><div class="btns"><button class="btn secondary" onclick="previewInactive()">Preview Impact</button><button class="btn bad" onclick="confirmInactive()">Confirm Inactive</button></div><div id="inactivePreview"></div></div></div></details>
       <details class="adminPanel"><summary>Performance Diagnostics</summary><div class="adminPanelBody"><div class="card"><h2>Recent request timings</h2><p class="small muted">Local browser-session timings only. Check Apps Script Executions for server-side Sheet reads/writes. No credentials or consultant details are stored here.</p><div id="perfDiagBody">${renderPerfDiagnostics_()}</div><div class="btns"><button class="btn secondary" onclick="refreshPerfDiagnostics_()">Refresh timings</button></div></div></div></details>
-      <details class="adminPanel"><summary>Audit Log</summary><div class="adminPanelBody"><div class="card"><h2>Recent Administrative Activity</h2><p class="sub">Records approvals, publishing, manual edits, settings changes, exports, and other important actions. PIN values are never written to this log.</p><div class="btns"><button class="btn secondary" onclick="loadAuditLog(true)">Load / Refresh Audit Log</button></div><div id="auditLogPanel">${renderAuditLog()}</div></div></div></details>
-      <details class="adminPanel"><summary>Danger Zone</summary><div class="adminPanelBody"><div class="card"><h2>Danger Zone</h2><p class="sub dangerText">Clears generated rota periods, versions, assignments, conflicts, and override logs only. Teams, consultants, and leave requests remain.</p><button class="btn bad" onclick="resetRotaOnly()">Clear Generated Rota</button></div></div></details>
+      <details class="adminPanel"><summary>History</summary><div class="adminPanelBody"><div class="card"><h2>What happened, and why</h2><p class="sub">Records approvals, publishing, manual edits, settings changes, exports, and other important actions. PIN values are never written to this log.</p><div class="btns"><button class="btn secondary" onclick="loadAuditLog(true)">Load / Refresh History</button></div><div id="auditLogPanel">${renderAuditLog()}</div></div></div></details>
     </div>`;
   updateCreateTeamPriorityOptions_();
   updateAddConsultantSubTeam_();
@@ -1388,7 +1403,7 @@ function renderVersionsList(){
     const canRestore = v.Status === 'Archived';
     const canVoid = v.Status !== 'Voided' && v.Status !== 'Draft';
     const canDeleteDraft = v.Status === 'Draft';
-    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(v.Reason || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn secondary" onclick="compareDraft('${esc(v.VersionID)}')">See changes</button>`:''}${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
+    return `<tr><td data-label="Rota Period"><b>${esc(v.PeriodName || '-')}</b><div class="small muted">${esc(v.PeriodStartDate || v.StartDate || '')} to ${esc(v.PeriodEndDate || v.EndDate || '')}</div></td><td data-label="Period Status">${statusPill(v.PeriodStatus || '-')}</td><td data-label="Amendment">${esc(v.AmendmentNo)}</td><td data-label="Version Status">${statusPill(v.Status)}</td><td data-label="Type">${esc(v.Type || '-')}</td><td data-label="Effective">${esc(v.EffectiveFrom || '-')}</td><td data-label="Reason">${esc(v.Reason || '-')}</td><td data-label="Action"><div class="btns"><button class="btn secondary" onclick="exportSpecificInfo('${esc(v.VersionID)}')">Info</button>${canPublishDraft?`<button class="btn secondary" onclick="compareDraft('${esc(v.VersionID)}')">See changes</button>`:''}${!canPublishDraft&&v.BasedOnVersionID?`<button class="btn secondary" onclick="showVersionChanges('${esc(v.VersionID)}')">What changed</button>`:''}${canPublishDraft?`<button class="btn ok" onclick="publishDraftVersion('${esc(v.VersionID)}')">Publish Draft</button>`:''}${canRestore?`<button class="btn ok" onclick="restoreVersion('${esc(v.VersionID)}')">Restore</button>`:''}${canVoid?`<button class="btn warn" onclick="voidVersion('${esc(v.VersionID)}')">Void</button>`:''}${canDeleteDraft?`<button class="btn bad" onclick="deleteDraftVersion('${esc(v.VersionID)}')">Delete Draft</button>`:''}</div></td></tr>`;
   }).join('')}</table></div>`;
 }
 async function publishDraftVersion(id){
@@ -1400,12 +1415,12 @@ async function publishDraftVersion(id){
   const r=await adminCall('publishDraftRota',id); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true}); await refreshRotaWindow(); showTab('rota');
 }
 async function voidVersion(id){
-  const reason = (await promptModal('Reason for voiding this rota version?', 'Generated by mistake')) || '';
+  const reason = await promptModal('Reason for voiding this rota version?', 'Generated by mistake'); if(reason===null) return;
   if(!(await confirmModal('Void this rota version? It will stay in the audit history but will not be used as latest.'))) return;
   const r=await adminCall('voidRotaVersion',id,reason); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
 }
 async function restoreVersion(id){
-  const reason = (await promptModal('Reason for restoring this rota version?', 'Restored after error')) || '';
+  const reason = await promptModal('Reason for restoring this rota version?', 'Restored after error'); if(reason===null) return;
   const v = (state.rotaVersions || []).find(x=>x.VersionID===id);
   const activePeriodId = state.latestVersion && state.latestVersion.PeriodID;
   const crossPeriod = v && activePeriodId && String(v.PeriodID||'') !== String(activePeriodId);
@@ -1416,22 +1431,6 @@ async function restoreVersion(id){
 async function deleteDraftVersion(id){
   if(!(await confirmModal('Permanently delete this draft rota? This only works for draft versions.'))) return;
   const r=await adminCall('deleteDraftRota',id); toast(r.message); await refreshAdminState({auditChanged:true});
-}
-async function resetRotaOnly(){
-  const text = await promptModal('This clears generated rota periods, versions, and assignments only. Teams, consultants, and leave requests will remain. Type RESET ROTA to confirm.', '');
-  if(text !== 'RESET ROTA') { toast('Reset cancelled.'); return; }
-  const r = await adminCall('resetRotaData', text);
-  if(r && r.state){
-    state = r.state;
-    state.latestVersion = state.latestRota && state.latestRota.meta ? state.latestRota.meta : null;
-    refreshNav();
-    toast(r.message || 'Generated rota cleared.');
-    showTab('admin');
-  } else {
-    toast(r.message || 'Generated rota cleared.');
-    await refreshAdminState({rotaChanged:true,auditChanged:true});
-    showTab('admin');
-  }
 }
 async function exportSpecificInfo(id){
   const v = (state.rotaVersions || []).find(x=>x.VersionID===id);
@@ -1708,6 +1707,7 @@ async function saveConsultantSettings(id){
     Notes:qs(`#cNotes-${id}`).value
   };
   if(data.CurrentStatus==='Inactive' && !data.InactiveFrom){ toast('Inactive status needs an inactive-from date.'); return; }
+  if(typeof subTeamGuard_==='function' && !(await subTeamGuard_(id,data))) return;
   const r=await adminCall('saveConsultant',data); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
 }
 
@@ -1807,6 +1807,7 @@ async function previewInactive(){
 async function confirmInactive(){
   const data={ConsultantID:qs('#inactiveConsultant').value,InactiveFrom:qs('#inactiveFrom').value,Notes:qs('#inactiveNote').value};
   if(!data.ConsultantID || !data.InactiveFrom){ toast('Select consultant and inactive date.'); return; }
+  if(typeof subTeamGuard_==='function' && !(await subTeamGuard_(data.ConsultantID,{InactiveFrom:data.InactiveFrom,CurrentStatus:'Inactive'}))) return;
   if(!(await confirmModal('Confirm inactivity and amend future rota if needed?'))) return;
   const r=await adminCall('confirmInactivity',data); toast(r.message); await refreshAdminState({rotaChanged:true,auditChanged:true});
 }
@@ -1864,9 +1865,11 @@ function renderLeaveOutlook(o){
   const cls={bad:'bad',warn:'warn',ok:'ok',info:'blue'}, label={bad:'Critical',warn:'Note',ok:'OK',info:'Info'};
   return `<h3>Staffing outlook</h3>${o.lines.map(l=>`<p><span class="pill ${cls[l.tone]||'blue'}">${label[l.tone]||'Info'}</span> ${esc(l.text)}</p>`).join('')}`;
 }
+// Text naming the approved swaps this decision would undo, or ''. Lives in features.js.
+function swapNote_(id,change){ return typeof leaveSwapNote_==='function' ? leaveSwapNote_(id,change) : Promise.resolve(''); }
 async function previewLeave(id){ const r=await adminCall('previewLeaveImpact',id); qs(`#preview-${id}`).innerHTML=renderImpact(r); }
-async function approveLeaveReq(id){ const reason=(await promptModal('Override/admin note if needed. Leave blank if not needed.',''))||''; const r=await adminCall('approveLeave',id,reason); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
-async function rejectLeaveReq(id){ const note=(await promptModal('Reason for rejection?',''))||''; const r=await adminCall('rejectLeave',id,note); toast(r.message); auditLoaded=false; await refreshLeaveApprovalData(); }
+async function approveLeaveReq(id){ const swaps=await swapNote_(id,{action:'approve'}); const reason=await promptModal(swaps+'Approve this leave? Add an override/admin note if needed, or leave it blank.',''); if(reason===null)return; const r=await adminCall('approveLeave',id,reason); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
+async function rejectLeaveReq(id){ const note=await promptModal('Reason for rejection?',''); if(note===null)return; const r=await adminCall('rejectLeave',id,note); toast(r.message); auditLoaded=false; await refreshLeaveApprovalData(); }
 // One form for amending approved leave: both dates are visible together, so extending
 // or cutting a leave short is just a change of the end date.
 function amendLeaveModal_(old){
@@ -1907,12 +1910,12 @@ async function amendApprovedLeaveReq(id){
   if(!form)return;
   const s0=String(old.StartDate||'').slice(0,10), e0=String(old.EndDate||'').slice(0,10);
   const change=describeLeaveChange_(s0,e0,form.start,form.end);
-  if(!(await confirmModal('Leave for '+consultantName(old.ConsultantID)+': '+change+'. New dates: '+form.start+' to '+form.end+' (was '+s0+' to '+e0+'). The rota is recalculated from the next unstarted week; past weeks and the current week do not change.','Amend leave')))return;
+  if(!(await confirmModal((await swapNote_(id,{action:'amend',StartDate:form.start,EndDate:form.end}))+'Leave for '+consultantName(old.ConsultantID)+': '+change+'. New dates: '+form.start+' to '+form.end+' (was '+s0+' to '+e0+'). The rota is recalculated from the next unstarted week; past weeks and the current week do not change.','Amend leave')))return;
   const result=await adminCall('amendApprovedLeave',id,form.start,form.end,form.reason);
   toast(result.message);markRotaStale();adminDataLoaded=false;auditLoaded=false;
   await refreshLeaveApprovalData();
 }
-async function cancelApprovedLeaveReq(id){ const note=(await promptModal('Reason for cancelling this approved leave?',''))||''; if(!(await confirmModal('Cancel this approved leave and regenerate the rota from the affected week onward?'))) return; const r=await adminCall('cancelApprovedLeave',id,note); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
+async function cancelApprovedLeaveReq(id){ const note=await promptModal('Reason for cancelling this approved leave?',''); if(note===null)return; if(!(await confirmModal((await swapNote_(id,{action:'cancel'}))+'Cancel this approved leave and regenerate the rota from the affected week onward?'))) return; const r=await adminCall('cancelApprovedLeave',id,note); toast(r.message); markRotaStale(); adminDataLoaded=false; auditLoaded=false; await refreshLeaveApprovalData(); }
 function renderImpact(r){
   const cls = r.level==='Conflict'?'bad':r.level==='Warning'?'warn':r.level==='Safe'?'ok':'blue';
   return `<div class="previewBox"><span class="pill ${cls}">${esc(r.level || r.status)}</span><p>${esc(r.summary || '')}</p>${renderLeaveOutlook(r.outlook)}${r.preview && r.preview.length ? r.preview.map(p=>`<div class="teamblock"><b>Week ${esc(p.weekNo)}</b><div class="small muted">${esc(p.period)}</div><div class="assignment"><b>Inpatient:</b> ${list(p.Team)}</div>${['TCU','EMCU'].map(role=>p[role]?`<div class="assignment"><b>${esc(role)}:</b> ${list(p[role])}</div>`:'').join('')}${(p.Reserve||[]).length?`<div class="assignment"><b>Previously published duty:</b> ${list(p.Reserve)}</div>`:''}<div class="assignment"><b>OPD:</b> ${list(p.OPD)}</div><div class="assignment"><b>Off-duty:</b> ${list(p['Off-duty'])}</div><div class="assignment"><b>Leave:</b> ${list(p.Leave)}</div><div class="assignment"><b>Inactive:</b> ${list(p.Inactive)}</div></div>`).join('') : ''}${r.conflicts && r.conflicts.length ? `<h3>Warnings / conflicts</h3><ul>${r.conflicts.map(c=>`<li><b>${esc(c.Level)}</b> Week ${esc(c.WeekNo)}: ${esc(c.Message)}</li>`).join('')}</ul>` : ''}</div>`;
@@ -2073,6 +2076,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.13.0" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.14.0" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
-// CTU ROTA 3.13 screens: fairness, leave map, holidays, swaps, draft banner and
-// comparison, my schedule, calendar file, sharing and backups.
+// CTU ROTA screens added in 3.13 and 3.14: fairness, leave map, holidays, swaps, draft
+// comparison, my schedule and its changes, to-do list, history, backups and health check.
 // Loaded after the main script in index.html and builds on its helpers.
 // Nothing here assigns weeks; the scheduling engine lives only in the backend.
 'use strict';
@@ -30,25 +30,41 @@ function weekLabel_(meta, weekNo) {
   return 'Week ' + weekNo + ' · ' + shortDate_(start) + ' – ' + shortDate_(addDaysISO_(start, 6));
 }
 function isUnknownFunction_(err) { return /unknown|not allowed|whitelist|not a (valid|known) function/i.test((err && err.message) || ''); }
-function backendHas313_() {
-  const v = String((state.app || {}).version || '');
-  const m = v.match(/^(\d+)\.(\d+)/);
-  return !m || Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 13);
+function backendAtLeast_(major, minor) {
+  const m = String((state.app || {}).version || '').match(/^(\d+)\.(\d+)/);
+  return !!m && (Number(m[1]) > major || (Number(m[1]) === major && Number(m[2]) >= minor));
 }
-function upgradeNotice_() {
-  return '<div class="viewNotice dangerText">This needs the 3.13 backend. Paste the new Code.gs into Apps Script and deploy a new version, then reload.</div>';
+function backendHas313_() { return backendAtLeast_(3, 13); }
+function backendHas314_() { return backendAtLeast_(3, 14); }
+function upgradeNotice_(version) {
+  return '<div class="viewNotice dangerText">This needs the ' + (version || '3.13') + ' backend. Paste the new Code.gs into Apps Script and deploy a new version, then reload.</div>';
 }
 
 // The whole period, loaded once per official version. Same public data as "View Full 52-Week Rota".
-async function loadFullRota_() {
+// A copy stays on the device, so "My weeks" opens at once until the rota, a team or a consultant changes.
+const FULL_ROTA_KEY = 'rotaFull_v3_14';
+function fullRotaStamp_() {
+  const pick = (list, keys) => (list || []).map(x => keys.map(k => String(x[k] == null ? '' : x[k])));
+  return JSON.stringify([(state.latestVersion || {}).VersionID, (state.app || {}).version,
+    pick(state.teams, ['TeamID', 'TeamName', 'ColorHex', 'Active', 'DisplayOrder', 'TeamType', 'SubTeamConfig', 'SubTeamFrom', 'SubTeamUntil', 'SubTeamResumeFrom']),
+    pick(state.consultants, ['ConsultantID', 'Name', 'ColorHex', 'TeamID', 'CurrentStatus', 'ActiveFrom', 'InactiveFrom'])]);
+}
+function savedFullRota_() {
+  try { const x = JSON.parse(safeLocalGet(FULL_ROTA_KEY) || 'null'); return x && x.stamp === fullRotaStamp_() && x.rota.versionId === state.latestVersion.VersionID ? x.rota : null; }
+  catch (e) { return null; }
+}
+async function loadFullRota_(quiet) {
   const id = state.latestVersion && state.latestVersion.VersionID;
   if (!id) return null;
   if (currentFullRota_()) return fullRotaCache;
+  const saved = savedFullRota_();
+  if (saved) return (fullRotaCache = saved);
   if (!fullRotaPromise) {
-    fullRotaPromise = call('getLatestRotaView').then(async r => {
+    fullRotaPromise = (quiet ? callQuiet : call)('getLatestRotaView').then(async r => {
       const serverId = (r.meta || {}).VersionID || '';
       fullRotaCache = { versionId: serverId, meta: r.meta, weeks: r.weeks || [] };
       if (serverId !== id) await catchUpWithServer_(r.meta || null);
+      if (currentFullRota_()) safeLocalSet(FULL_ROTA_KEY, JSON.stringify({ stamp: fullRotaStamp_(), rota: fullRotaCache }));
       return fullRotaCache;
     }).finally(() => { fullRotaPromise = null; });
   }
@@ -335,6 +351,7 @@ async function draftSwapReq(id) {
 async function rejectSwapReq(id) {
   if (!(await confirmModal('Reject this swap request? The rota stays as it is.', 'Reject'))) return;
   toast((await adminCall('rejectSwap', id)).message);
+  todoState = { info: null, source: null };
   await openInsights('swaps');
 }
 
@@ -361,6 +378,7 @@ async function submitSwap() {
   const r = await call('submitSwapRequest', { ConsultantAID: swapForm.a, ConsultantBID: swapForm.b, WeekA: swapForm.weekA, WeekB: swapForm.weekB, Note: swapForm.note });
   toast(r.message);
   swapForm = { a: '', b: '', weekA: '', weekB: '', note: '' };
+  mySwaps = { id: '', list: null, failed: false };
   if (currentTab === 'insights') await openInsights('swaps'); else renderActiveTab();
 }
 
@@ -430,22 +448,27 @@ function thisWeek_() {
   return week ? { week: sanitizePublicRotaWeek_(week), meta: meta } : null;
 }
 // First thing on the page: who is on inpatient now, and what the chosen consultant is doing.
+const SHARE_ICON_ = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
+// The chosen consultant's duty in one week of the rota view, or ''.
+function myDutyIn_(week) {
+  const duty = myScheduleId && dutyList_({ meta: state.latestVersion, weeks: [week] }).find(d => d.id === myScheduleId);
+  return duty ? dutyLabel_(duty.place) : '';
+}
 function todayHtml_() {
   const now = thisWeek_(); if (!now) return '';
-  const start = rotaWeekStart_(now.meta, now.week.weekNo);
+  const start = rotaWeekStart_(now.meta, now.week.weekNo), teams = now.week.teams || [];
   let mine = '';
   if (myScheduleId) {
     const duties = mySchedule_(dutyList_(state.latestRota), myScheduleId, todaySaudiISO_());
     const current = duties.find(d => d.weekNo === Number(now.week.weekNo)), next = duties.find(d => d.weekNo > Number(now.week.weekNo) && isInpatient_(d.place));
-    if (current) mine = `<div class="todayMine"><b>${esc(myName_())}</b>: ${esc(dutyLabel_(current.place))} this week${next ? ` · next inpatient ${esc(shortDate_(next.weekStart))} (${esc(dutyLabel_(next.place))})` : ''}</div>`;
+    if (current) mine = `<div class="myDuty"><span>${esc(myName_())}, you are on</span><b>${esc(dutyLabel_(current.place))}</b>${next ? `<span>Next inpatient: ${esc(shortDate_(next.weekStart))}${next.place === 'Team' ? '' : ', ' + esc(next.place)}</span>` : ''}</div>`;
   }
-  return `<div class="card" id="todayCard"><h2>This week</h2><p class="sub">${esc(shortDate_(start))} – ${esc(shortDate_(addDaysISO_(start, 6)))} · on inpatient</p>${mine}
-    ${(now.week.teams || []).map(t => `<div class="todayTeam"><b>${esc(t.teamName)}</b><br>${inpatientPosts_(t).map(p => `${p === 'Team' ? '' : esc(p) + ': '}${(t[p] || []).length ? t[p].map(x => esc(x.name)).join(', ') : '<span class="pill bad">Uncovered</span>'}`).join(' · ')}</div>`).join('')}
-    <div class="btns"><button class="btn secondary" onclick="shareThisWeek()">Share this week</button></div></div>`;
+  return `<div class="card" id="todayCard"><div class="cardTop"><div><h2>This week</h2><p class="sub">${esc(shortDate_(start))} – ${esc(shortDate_(addDaysISO_(start, 6)))}</p></div><button class="iconBtn" onclick="shareThisWeek()" title="Share this week" aria-label="Share this week">${SHARE_ICON_}</button></div>${mine}
+    ${teams.map(t => compactTeam_(t, teams.length > 1)).join('')}</div>`;
 }
 function shareThisWeek() {
   const now = thisWeek_();
-  if (!now) { toast('The current week is not loaded. Press Refresh Current Weeks.'); return; }
+  if (!now) { toast('The current week is not loaded. Reload the app.'); return; }
   return shareText_(weekShareText_(now.week, now.meta) + (startupCacheUsed ? '\n\nFrom a saved copy. It may be out of date.' : ''));
 }
 function shareMySchedule() {
@@ -453,24 +476,218 @@ function shareMySchedule() {
   return shareText_(['My CTU rota · ' + myName_()].concat(entries.map(e => shortDate_(e.weekStart) + ': ' + dutyLabel_(e.place))).join('\n'));
 }
 async function chooseMySchedule(id) {
-  myScheduleId = id; safeLocalSet('rotaMyConsultant', id); myScheduleOpen = !!id;
-  if (id) await loadFullRota_();
-  renderRota();
+  myScheduleId = id; safeLocalSet('rotaMyConsultant', id);
+  await openMySchedule();
 }
-async function openMySchedule() { myScheduleOpen = true; await loadFullRota_(); renderRota(); }
+async function openMySchedule() {
+  myScheduleOpen = true;
+  try { if (myScheduleId) await loadFullRota_(); } finally { renderRota(); }
+}
+function closeMySchedule() { myScheduleOpen = false; renderRota(); }
+// The rota list has two sides: everyone, or only the chosen consultant's weeks.
+function rotaSwitchHtml_() {
+  return `<div class="seg"><button aria-pressed="${!myScheduleOpen}" onclick="closeMySchedule()">Everyone</button><button aria-pressed="${myScheduleOpen}" onclick="openMySchedule()">My weeks</button></div>`;
+}
 function myScheduleHtml_() {
+  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive'), entries = myScheduleId && currentFullRota_() ? myEntries_() : null;
+  const picker = `<label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">Choose your name</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>`;
+  if (!myScheduleId) return picker + '<p class="small muted">This device remembers it, and shows your duty at the top.</p>';
+  if (!entries) return picker + '<p class="muted">Your weeks are not loaded.</p><div class="btns"><button class="btn secondary" onclick="openMySchedule()">Try again</button></div>';
+  if (!entries.length) return picker + '<p class="muted">No upcoming duties.</p>';
+  return `${picker}<div class="btns"><button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button><button class="btn secondary" onclick="shareMySchedule()">Share</button></div>
+    <div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div><p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>`;
+}
+
+// ---------- What changed for me ----------
+// Compares the chosen consultant's duties with the ones this device showed last time.
+const SEEN_KEY = 'rotaSeenDuties';
+let myChanges = null, myChangesFor = '';
+function dutyMap_(duties, id) {
+  const map = {};
+  duties.filter(d => d.id === id).forEach(d => { map[d.weekNo] = d.place; });
+  return map;
+}
+function dutyChanges_(before, after, meta, today) {
+  return Array.from(new Set(Object.keys(before).concat(Object.keys(after)))).map(Number).sort((a, b) => a - b)
+    .filter(w => before[w] !== after[w] && addDaysISO_(rotaWeekStart_(meta, w), 6) >= today)
+    .map(w => ({ weekNo: w, from: before[w] || '', to: after[w] || '' }));
+}
+function rememberMyDuties_() {
+  const rota = currentFullRota_(); if (!rota || !myScheduleId) return;
+  safeLocalSet(SEEN_KEY, JSON.stringify({ id: myScheduleId, periodId: rota.meta.PeriodID, versionId: rota.versionId, duties: dutyMap_(dutyList_(rota), myScheduleId) }));
+}
+async function checkMyChanges_() {
+  const version = state.latestVersion && state.latestVersion.VersionID;
+  if (!myScheduleId || !version || startupRefreshing || startupCacheUsed) return;
+  const key = myScheduleId + '|' + version;
+  if (myChangesFor === key) return;
+  myChangesFor = key; myChanges = null;
+  let seen = null;
+  try { seen = JSON.parse(safeLocalGet(SEEN_KEY) || 'null'); } catch (e) { /* start again below */ }
+  if (seen && seen.id === myScheduleId && seen.versionId === version) return;
+  let rota;
+  try { rota = await loadFullRota_(true); } catch (e) { myChangesFor = ''; return; } // tried again on the next visit to the tab
+  if (myChangesFor !== key || !rota || !currentFullRota_()) return;
+  const known = seen && seen.id === myScheduleId && seen.periodId === rota.meta.PeriodID;
+  const changes = known ? dutyChanges_(seen.duties, dutyMap_(dutyList_(rota), myScheduleId), rota.meta, todaySaudiISO_()) : [];
+  if (!changes.length) { rememberMyDuties_(); return; }
+  myChanges = { list: changes, meta: rota.meta };
+  if (currentTab === 'rota') renderRota();
+}
+function dismissMyChanges() { rememberMyDuties_(); myChanges = null; renderRota(); }
+function myChangesHtml_() {
+  if (!myChanges) return '';
+  const duty = p => p ? dutyLabel_(p) : 'No duty', shown = myChanges.list.slice(0, 8), more = myChanges.list.length - shown.length;
+  return `<div class="card" id="myChangesCard"><h2>Your rota changed</h2><p class="sub">${esc(myName_())} · since you last looked (now Amendment ${esc(myChanges.meta.AmendmentNo)})</p>
+    ${shown.map(c => `<div class="myRow"><span>${esc(weekLabel_(myChanges.meta, c.weekNo))}</span><span>${esc(duty(c.from))} → <b>${esc(duty(c.to))}</b></span></div>`).join('')}
+    ${more > 0 ? `<p class="small muted">And ${more} more. Your full list is under My weeks.</p>` : ''}
+    <p class="small muted">If you saved the calendar file, download it again.</p><div class="btns"><button class="btn" onclick="dismissMyChanges()">Got it</button></div></div>`;
+}
+
+// ---------- Swap status for consultants ----------
+let mySwaps = { id: '', list: null, failed: false };
+const SWAP_STATUS_ = { Pending: ['Waiting for the administrator', 'warn'], Drafted: ['Approved, not live yet', 'blue'], Published: ['Approved and live', 'ok'],
+  Rejected: ['Rejected', 'bad'], Overwritten: ['Changed by a later amendment', 'warn'] };
+function mySwapsHtml_() {
   const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive');
-  if (!state.latestVersion || !people.length) return '';
-  const current = currentFullRota_();
-  let body = '';
-  if (myScheduleId && myScheduleOpen && current) {
-    const entries = myEntries_();
-    body = entries.length
-      ? `<div class="btns"><button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button><button class="btn secondary" onclick="shareMySchedule()">Share</button></div><div class="myList">${entries.map(e => `<div class="myRow"><span>${esc(shortDate_(e.weekStart))} – ${esc(shortDate_(addDaysISO_(e.weekStart, 6)))}</span><b>${esc(dutyLabel_(e.place))}</b></div>`).join('')}</div><p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>`
-      : '<p class="muted">No upcoming duties.</p>';
-  }
-  return `<div class="card" id="myScheduleCard"><h2>My schedule</h2><label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">—</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>
-    <div class="btns">${myScheduleId && !(myScheduleOpen && current) ? '<button class="btn" onclick="openMySchedule()">Show my weeks</button>' : ''}</div>${body}</div>`;
+  const row = s => { const st = SWAP_STATUS_[s.status] || [s.status, 'blue'];
+    return `<div class="teamblock"><span class="pill ${st[1]}">${esc(st[0])}</span> with <b>${esc(s.with)}</b>${s.weeks.map(w => `<div class="small">${esc(weekLabel_(state.latestVersion, w.weekNo))}: ${esc(dutyLabel_(w.from))} → ${esc(dutyLabel_(w.to))}</div>`).join('')}<div class="small muted">Sent ${esc(s.sentAt)}</div></div>`; };
+  const body = !myScheduleId ? '' : mySwaps.failed ? '<p class="muted">This could not be loaded.</p><div class="btns"><button class="btn" onclick="loadMySwaps_(true)">Try again</button></div>'
+    : mySwaps.id !== myScheduleId || !mySwaps.list ? '<p class="muted">Loading…</p>' : mySwaps.list.map(row).join('') || '<p class="muted">No swap requests.</p>';
+  return `<div class="card" id="mySwapsCard"><h2>My swap requests</h2><label>Your name</label><select onchange="chooseMySwaps(this.value)"><option value="">—</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>${body}</div>`;
+}
+function chooseMySwaps(id) { myScheduleId = id; safeLocalSet('rotaMyConsultant', id); paintMySwaps_(); return loadMySwaps_(true); }
+function paintMySwaps_() { const el = qs('#mySwapsCard'); if (el) el.outerHTML = mySwapsHtml_(); } // only this card, so a half-filled form is kept
+async function loadMySwaps_(force) {
+  const id = myScheduleId;
+  if (!id || (!force && mySwaps.id === id)) return;
+  mySwaps = { id: id, list: null, failed: false }; paintMySwaps_();
+  const mine = mySwaps;
+  try { mine.list = await callQuiet('getMySwaps', id); } catch (e) { mine.failed = true; }
+  if (mySwaps === mine) paintMySwaps_();
+}
+
+// ---------- Checks before saving (admin) ----------
+async function leaveSwapNote_(leaveId, change) {
+  if (!backendHas314_()) return '';
+  try {
+    const r = await requestApi('getLeaveSwapImpact', [adminToken, leaveId, change], { overlay: true, toastErrors: false });
+    return r.swaps.length ? 'WARNING: this will undo these approved swaps:\n' + r.swaps.join('\n') + '\nThey would have to be requested again.\n\n' : '';
+  } catch (e) { return 'Approved swaps could not be checked: ' + e.message + '\n\n'; }
+}
+// Sub-teams that at most one consultant may cover, in teams of three or more.
+function subTeamRisks_(teams, people) {
+  const risks = [];
+  (teams || []).filter(t => t.TeamType === 'SubTeam' && t.Active !== 'No' && (!t.SubTeamUntil || t.SubTeamResumeFrom)).forEach(t => {
+    const members = (people || []).filter(c => c.TeamID === t.TeamID && c.CurrentStatus !== 'Inactive' && !c.InactiveFrom);
+    if (members.length < 3) return;
+    String(t.SubTeamConfig || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 2).forEach((role, i) => {
+      const allowed = members.filter(c => ['', 'Any', 'SubTeam' + (i + 1)].indexOf(String(c.SubTeamAssignment || '')) !== -1);
+      if (allowed.length < 2) risks.push({ key: [t.TeamID, i, allowed.map(c => c.ConsultantID).join()].join('|'), team: t.TeamName, role: role, name: allowed.length ? allowed[0].Name : '' });
+    });
+  });
+  return risks;
+}
+// Asks before a setting leaves one sub-team to a single person. True means go on.
+async function subTeamGuard_(consultantId, patch) {
+  const now = state.consultants || [], known = subTeamRisks_(state.teams, now).map(r => r.key);
+  const added = subTeamRisks_(state.teams, now.map(c => c.ConsultantID === consultantId ? Object.assign({}, c, patch) : c)).filter(r => known.indexOf(r.key) === -1);
+  if (!added.length) return true;
+  return confirmModal(added.map(r => r.name
+    ? `Only ${r.name} could cover ${r.role} (${r.team}). ${r.name} would be on inpatient every week, with no OPD or Off-duty, and nobody could cover ${r.role} during their leave.`
+    : `Nobody could cover ${r.role} (${r.team}). It would be uncovered every week.`).join('\n\n') + '\n\nLeave at least two people on "Any" or on this sub-team. Save anyway?', 'Save anyway');
+}
+
+// ---------- To-do card (main admin) ----------
+let todoState = { info: null, source: null };
+function todoItems_(info, versions, conflicts, meta, today) {
+  const items = [], n = (count, one, many) => count + ' ' + (count === 1 ? one : many);
+  const drafts = (versions || []).filter(v => v.Status === 'Draft');
+  if (info && info.pendingLeave) items.push({ text: n(info.pendingLeave, 'leave request is waiting', 'leave requests are waiting'), label: 'Review', action: "showTab('requests')" });
+  if (info && info.pendingSwaps) items.push({ text: n(info.pendingSwaps, 'swap request is waiting', 'swap requests are waiting'), label: 'Review', action: 'openSwaps()' });
+  if (drafts.length) items.push({ text: n(drafts.length, 'draft is not published', 'drafts are not published'), label: 'Open', action: 'openDrafts()' });
+  const open = meta ? (conflicts || []).filter(c => /UNCOVERED|NO_TEAM_COVER/.test(c.Rule || '') && addDaysISO_(rotaWeekStart_(meta, c.WeekNo), 6) >= today) : [];
+  const weeks = Array.from(new Set(open.map(c => Number(c.WeekNo))));
+  if (weeks.length) items.push({ text: 'Inpatient is not fully covered in Week ' + weeks.slice(0, 5).join(', ') + (weeks.length > 5 ? ' and ' + (weeks.length - 5) + ' more' : ''), label: 'Edit', action: "showTab('editor')" });
+  const b = info && info.backup;
+  if (b && (b.problem || b.overdue || !b.weekly || !b.lastBackupAt)) items.push({ text: b.problem ? 'The last backup had a problem' : b.overdue ? 'The weekly backup is overdue' : !b.lastBackupAt ? 'No backup has been made yet' : 'Weekly backups are off', label: 'Open', action: "showTab('settings')" });
+  return items;
+}
+function todoHtml_() {
+  const items = todoItems_(todoState.info, state.rotaVersions, state.latestConflicts, state.latestVersion, todaySaudiISO_());
+  const status = !backendHas314_() ? upgradeNotice_('3.14') : todoState.failed ? '<p class="muted">Requests and backups could not be checked.</p><div class="btns"><button class="btn secondary" onclick="loadTodo_()">Try again</button></div>'
+    : !todoState.info ? '<p class="muted">Checking requests and backups…</p>' : items.length ? '' : '<p class="muted">Nothing is waiting for you.</p>';
+  return `<div class="card" id="todoCard"><h2>To do</h2>${items.map(x => `<div class="todoRow"><span>${esc(x.text)}</span><button class="btn secondary" onclick="${x.action}">${esc(x.label)}</button></div>`).join('')}${status}</div>`;
+}
+async function loadTodo_() {
+  const mine = todoState = { info: null, source: state.rotaVersions, failed: false };
+  try { mine.info = await callQuiet('getAdminTodo', adminToken); } catch (e) { mine.failed = true; }
+  const el = qs('#todoCard');
+  if (todoState === mine && el) el.outerHTML = todoHtml_();
+}
+async function openSwaps() { insightsSection = 'swaps'; await showTab('insights'); }
+
+// ---------- History in plain language (main admin) ----------
+function auditSentence_(x) {
+  let d = {}; try { d = JSON.parse(x.Details || '{}') || {}; } catch (e) { /* plain text or cut short */ }
+  const who = d.consultantId ? consultantName(d.consultantId) : d.name || '', team = d.teamId ? teamName(d.teamId) : '';
+  const amend = d.amendmentNo ? ' (Amendment ' + d.amendmentNo + ')' : '', why = d.reason ? '. Reason: ' + d.reason : '';
+  const swap = 'a swap' + (d.weekA ? ' for Week ' + d.weekA + (d.weekB ? ' and ' + d.weekB : '') : '');
+  const text = {
+    ADMIN_LOGIN: 'signed in', ADMIN_LOGOUT: 'signed out', ADMIN_PIN_CHANGED: 'changed the admin PIN',
+    LEAVE_SUBMITTED: `asked for leave, ${d.startDate} to ${d.endDate}`, LEAVE_UPDATED: `changed a leave request to ${d.startDate} to ${d.endDate}`,
+    LEAVE_APPROVED: `approved leave for ${who}` + (d.amendmentNo ? `, which updated the rota${amend}` : '; the rota did not change'),
+    LEAVE_REJECTED: `rejected leave for ${who}` + (d.note ? '. Reason: ' + d.note : ''),
+    LEAVE_CANCELLED: `cancelled leave for ${who}` + (d.amendmentNo ? `, which updated the rota${amend}` : ''),
+    APPROVED_LEAVE_AMENDED: `changed approved leave for ${who} from ${d.oldStart} to ${d.oldEnd}, into ${d.newStart} to ${d.newEnd}`,
+    SWAP_SUBMITTED: `asked for ${swap}`, SWAP_DRAFTED: 'approved a swap as a draft', SWAP_REJECTED: 'rejected a swap',
+    MANUAL_ROTA_PUBLISHED: `edited Week ${d.weekNo} by hand${amend}${why}`,
+    ROTA_DRAFT_CREATED: 'created a draft' + amend, ROTA_DRAFT_DELETED: 'deleted a draft' + amend, ROTA_DRAFT_PUBLISHED: 'published a draft' + amend,
+    ROTA_VERSION_VOIDED: 'voided a version' + amend + why, ROTA_VERSION_RESTORED: 'restored an older version' + amend + why, ROTA_EXPORTED: 'downloaded the rota' + amend,
+    CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `marked ${consultantName(x.TargetID)} inactive from ${d.inactiveFrom}${amend}`,
+    TEAM_CREATED: `created the team ${who}`, TEAM_UPDATED: `changed the team ${who}`, SUBTEAM_COVERAGE_CHOICE: `chose ${d.subTeam} as the post to cover in the week of ${d.weekStart}`,
+    SUBADMIN_CREATED: `added the sub-admin ${who}`, SUBADMIN_UPDATED: `changed the sub-admin ${who}`, HOLIDAYS_SAVED: 'saved the holiday list',
+    BACKUP_CREATED: 'made a backup' + (d.problem ? ', with a warning' : ''), BACKUP_CHECKED: 'tested the newest backup' + (d.problems ? ' and found problems' : ': complete'),
+    SAFE_REPAIR_RUN: 'ran Safe Repair', HISTORICAL_ASSIGNMENTS_ARCHIVED: 'archived old assignments', ROTA_DATA_RESET: 'cleared the generated rota'
+  }[x.Action] || String(x.Action || 'did something').toLowerCase().replace(/_/g, ' ');
+  // Only where the version's own changes explain the event; a restore or void compares differently.
+  const version = x.TargetType === 'RotaVersion' && !/DELETED|EXPORTED|RESTORED|VOIDED/.test(x.Action) ? x.TargetID : d.amendmentId || d.publishedVersion || d.versionId || '';
+  return { text: text, versionId: (state.rotaVersions || []).some(v => v.VersionID === version && v.BasedOnVersionID) ? version : '' };
+}
+function historyHtml_(rows) {
+  return rows.map(x => { const s = auditSentence_(x);
+    return `<div class="teamblock"><div class="small muted">${esc(x.Timestamp || '')}</div><div><b>${esc(x.ActorName || 'Someone')}</b> ${esc(s.text)}</div>${s.versionId && backendHas314_() ? `<div class="btns"><button class="btn secondary" onclick="showVersionChanges('${esc(s.versionId)}')">See the weeks that changed</button></div>` : ''}<details class="small muted"><summary>Technical details</summary><div class="auditDetails">${esc(x.Action || '')} · ${esc(x.TargetType || '')} ${esc(x.TargetID || '')}\n${esc(x.Details || '-')}</div></details></div>`; }).join('');
+}
+async function showVersionChanges(versionId) {
+  if (!backendHas314_()) { showError('This needs the 3.14 backend. Deploy the new Code.gs first.'); return; }
+  const r = await adminCall('getVersionChanges', versionId), duty = p => p === '-' ? 'no duty' : dutyLabel_(p);
+  const weeks = {}; r.changes.forEach(c => (weeks[c.weekNo] = weeks[c.weekNo] || []).push(c));
+  const body = !r.comparable ? `<p>${esc(r.message)}</p>` : !r.changes.length ? '<p>No duties changed.</p>'
+    : `<div class="modalScroll">${Object.keys(weeks).map(Number).sort((a, b) => a - b).map(w => `<div class="teamblock"><b>Week ${w} · ${esc(shortDate_(weeks[w][0].weekStart))}</b>${weeks[w].map(c => `<div class="small">${esc(c.consultant)} moved from ${esc(duty(c.from))} to <b>${esc(duty(c.to))}</b></div>`).join('')}</div>`).join('')}</div>`;
+  const overlay = openModal_(`<h3>Amendment ${esc(r.amendmentNo)}</h3><p>${r.reason ? 'Because: ' + esc(r.reason) : esc(r.type)}</p>${body}<div class="modalActions"><button class="btn secondary" data-act="close">Close</button></div>`);
+  overlay.addEventListener('click', e => { if (e.target === overlay || e.target.getAttribute('data-act') === 'close') overlay.remove(); });
+}
+
+// ---------- Health check (Setup tab) ----------
+let healthState = null, backupCheck = null;
+function healthHtml_() {
+  const h = healthState, bad = h ? h.checks.filter(c => !c.ok) : [];
+  return `<div class="card" id="healthCard"><h2>Health check</h2><p class="sub">Looks for problems in the official rota. It only reads; nothing is changed.</p>
+    ${!backendHas314_() ? upgradeNotice_('3.14') : `<div class="btns"><button class="btn" onclick="runHealth()">${h ? 'Check again' : 'Run health check'}</button></div>`}
+    ${h ? `<p><span class="pill ${bad.length ? 'bad' : 'ok'}">${bad.length ? bad.length + ' to look at' : 'All good'}</span> <span class="small muted">Amendment ${esc(h.amendmentNo)} · ${esc(h.checkedAt)}</span></p>${bad.concat(h.checks.filter(c => c.ok)).map(c => `<div class="checkRow"><span class="pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? 'OK' : 'Check'}</span> ${esc(c.name)}${c.ok ? '' : `<ul>${c.details.map(d => `<li>${esc(d)}</li>`).join('')}${c.more ? `<li>And ${c.more} more.</li>` : ''}</ul>`}</div>`).join('')}` : ''}</div>`;
+}
+async function runHealth() { healthState = await adminCall('runHealthCheck'); const el = qs('#healthCard'); if (el) el.outerHTML = healthHtml_(); }
+function backupCheckHtml_() {
+  const c = backupCheck, last = (backupState.info || {}).lastCheck;
+  return `<div id="backupCheck"><h3>Would a restore work?</h3>${!backendHas314_() ? upgradeNotice_('3.14') : `<p class="small muted">Opens the newest backup and compares it with the live data. It never restores or changes anything.${last ? ' Last test: ' + esc(last) + '.' : ''}</p><div class="btns"><button class="btn secondary" onclick="testBackup()">Test the newest backup</button></div>`}
+    ${c ? `<div class="previewBox"><span class="pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? 'Complete' : 'Problem'}</span> <b>${esc(c.name)}</b>${c.official ? `<div class="small">Official rota: Amendment ${esc(c.official.amendmentNo)}, ${esc(c.official.weeksFound)} of ${esc(c.official.weeks)} weeks</div>` : ''}${c.problems.map(p => `<div class="small dangerText">${esc(p)}</div>`).join('')}
+      <details class="small"><summary>Rows in the backup and now</summary>${c.sheets.map(x => `<div>${esc(x.sheet)}: ${x.backup === null ? 'missing' : esc(x.backup)} / ${esc(x.live)}</div>`).join('')}</details><p class="small"><a href="${esc(c.url)}" target="_blank" rel="noopener">Open the backup (look, do not edit)</a></p></div>` : ''}
+    <details class="small"><summary>How to restore, if you ever need to</summary><ol><li>Stop using the app, and press Back up now so today's data is kept too.</li><li>Open the backup and check it is the right day.</li><li>In the live spreadsheet, rename the damaged sheet, for example to "LeaveRequests old". Do not delete it.</li><li>In the backup, right-click the same sheet and choose Copy to, then Existing spreadsheet, and pick the live one.</li><li>Rename the copied sheet to the exact original name.</li><li>Run Safe Repair, then the health check.</li></ol><p>Restore RotaVersions and RotaAssignments together, never only one of them. If you are unsure, ask for help before step 3.</p></details></div>`;
+}
+async function testBackup() {
+  try { backupCheck = await adminCall('checkLatestBackup'); } catch (e) { return; } // error already shown
+  if (backupState.info) backupState.info.lastCheck = backupCheck.checkedAt + (backupCheck.ok ? ' - complete' : ' - problems found');
+  const el = qs('#backupCheck'); if (el) el.outerHTML = backupCheckHtml_();
 }
 
 // ---------- Backups (Setup tab) ----------
@@ -478,7 +695,7 @@ function backupHtml_() {
   if (!backendHas313_()) return `<div class="card"><h2>Backups</h2>${upgradeNotice_()}</div>`;
   if (backupState.failed) return `<div class="card"><h2>Backups</h2>${retryHtml_('loadBackupStatus_()')}</div>`;
   const b = backupState.info;
-  return `<div class="card"><h2>Backups</h2>${b ? `<p class="sub">Last backup: <b>${esc(b.lastBackupAt || 'none yet')}</b> · Weekly backup: <b>${b.weekly ? 'on' : 'off'}</b></p>${b.overdue ? '<div class="viewNotice dangerText">The weekly backup is overdue. Press Back up now, then run installWeeklyBackup again in the Apps Script editor.</div>' : ''}${b.problem ? `<div class="viewNotice dangerText">Last backup problem: ${esc(b.problem)}</div>` : ''}<p class="small muted">Copies go to the "${esc(b.folder)}" folder in your Google Drive. Copies from the newest ${esc(b.keep)} backup days are kept.${b.weekly ? '' : ' To switch weekly backups on, run installWeeklyBackup once in the Apps Script editor.'}</p>` : '<p class="muted">Loading backup status…</p>'}<div class="btns"><button class="btn" onclick="backupNow()">Back up now</button></div></div>`;
+  return `<div class="card"><h2>Backups</h2>${b ? `<p class="sub">Last backup: <b>${esc(b.lastBackupAt || 'none yet')}</b> · Weekly backup: <b>${b.weekly ? 'on' : 'off'}</b></p>${b.overdue ? '<div class="viewNotice dangerText">The weekly backup is overdue. Press Back up now, then run installWeeklyBackup again in the Apps Script editor.</div>' : ''}${b.problem ? `<div class="viewNotice dangerText">Last backup problem: ${esc(b.problem)}</div>` : ''}<p class="small muted">Copies go to the "${esc(b.folder)}" folder in your Google Drive. Copies from the newest ${esc(b.keep)} backup days are kept.${b.weekly ? '' : ' To switch weekly backups on, run installWeeklyBackup once in the Apps Script editor.'}</p>` : '<p class="muted">Loading backup status…</p>'}<div class="btns"><button class="btn" onclick="backupNow()">Back up now</button></div>${backupCheckHtml_()}</div>`;
 }
 async function loadBackupStatus_() {
   if (backupState.loading || !backendHas313_()) return;
@@ -490,7 +707,7 @@ async function loadBackupStatus_() {
 }
 async function backupNow() {
   try { toast((await adminCall('createBackupNow')).message); } catch (e) { /* shown; the reason also appears below */ }
-  backupState.info = null; renderSettings();
+  backupState.info = null; backupCheck = null; todoState = { info: null, source: null }; renderSettings();
 }
 
 // ---------- labels for screen readers ----------
@@ -511,22 +728,39 @@ function linkLabels_(root) {
 
 // ---------- hook into the existing screens ----------
 (function () {
-  const baseActive = renderActiveTab, baseRota = renderRota, baseLeave = renderLeave, baseSettings = renderSettings, baseNav = refreshNav, baseAdmin = renderAdmin;
+  const baseActive = renderActiveTab, baseRota = renderRota, baseLeave = renderLeave, baseSettings = renderSettings, baseNav = refreshNav, baseAdmin = renderAdmin, baseChip = chip, baseAudit = renderAuditLog;
+  // The chosen consultant's name stands out in the rota.
+  chip = function (person) {
+    const html = baseChip(person);
+    return myScheduleId && currentTab === 'rota' && person && person.id === myScheduleId ? html.replace('class="namechip', 'class="namechip mine') : html;
+  };
+  renderAuditLog = function () { return auditLoading || !auditLoaded || !(state.auditLog || []).length ? baseAudit() : historyHtml_(state.auditLog); };
   renderActiveTab = function () { if (currentTab === 'insights') renderInsights(); else baseActive(); renderDraftBanner(); };
   renderRota = function () {
     baseRota();
-    const first = qs('#tab-rota .card');
-    if (first) { first.insertAdjacentHTML('beforebegin', todayHtml_()); first.insertAdjacentHTML('beforebegin', myScheduleHtml_()); }
+    const listCard = qs('#rotaList');
+    if (listCard && state.latestVersion) {
+      listCard.insertAdjacentHTML('beforebegin', myChangesHtml_() + todayHtml_());
+      qs('#rotaList .listHead').outerHTML = rotaSwitchHtml_();
+      if (myScheduleOpen) { qs('#rotaBody').innerHTML = myScheduleHtml_(); if (qs('#rotaRange')) qs('#rotaRange').remove(); }
+    }
+    if (currentTab === 'rota') checkMyChanges_();
   };
   renderLeave = function () {
     baseLeave();
-    if (state.latestVersion && backendHas313_()) qs('#tab-leave').insertAdjacentHTML('beforeend', `<div class="card"><h2>Request a swap</h2><p class="sub">The administrator approves swaps before anything changes.</p>${swapFormHtml_('Send swap request')}</div>`);
+    if (state.latestVersion && backendHas313_()) qs('#tab-leave').insertAdjacentHTML('beforeend', `<div class="card"><h2>Request a swap</h2><p class="sub">The administrator approves swaps before anything changes.</p>${swapFormHtml_('Send swap request')}</div>${backendHas314_() ? mySwapsHtml_() : ''}`);
+    if (state.latestVersion && backendHas314_() && currentTab === 'leave') loadMySwaps_();
   };
-  renderAdmin = function () { baseAdmin(); renderDraftBanner(); };
+  renderAdmin = function () {
+    baseAdmin(); renderDraftBanner();
+    if (!adminUnlocked || !adminDataLoaded || adminDataLoading || !isMainAdmin()) return;
+    if (backendHas314_() && todoState.source !== state.rotaVersions) loadTodo_(); // new admin data, new list
+    const first = qs('#tab-admin .card'); if (first) first.insertAdjacentHTML('beforebegin', todoHtml_());
+  };
   renderSettings = function () {
     baseSettings();
     if (!adminUnlocked || !isMainAdmin()) return;
-    qs('#tab-settings').insertAdjacentHTML('beforeend', backupHtml_());
+    qs('#tab-settings').insertAdjacentHTML('beforeend', healthHtml_() + backupHtml_());
     if (!backupState.info && !backupState.failed) loadBackupStatus_();
   };
   refreshNav = function () {
@@ -534,7 +768,7 @@ function linkLabels_(root) {
     const btn = document.querySelector('nav button[data-tab="insights"]');
     const allowed = adminUnlocked && !!(state.adminSession || {}).isMainAdmin;
     if (btn) btn.classList.toggle('hide', !allowed);
-    if (!allowed) { swapState = { list: null, loading: false, preview: {} }; holidayState = { list: null, loading: false }; backupState = { info: null, loading: false, failed: false }; renderDraftBanner(); }
+    if (!allowed) { swapState = { list: null, loading: false, preview: {} }; holidayState = { list: null, loading: false }; backupState = { info: null, loading: false, failed: false }; todoState = { info: null, source: null }; healthState = null; backupCheck = null; renderDraftBanner(); }
   };
   const app = qs('#app');
   if (app && window.MutationObserver) {

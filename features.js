@@ -381,7 +381,7 @@ function swapFormHtml_(buttonLabel, both) {
   if (!both) swapForm.a = leaveDraft.consultantId;
   if (!both && !swapForm.a) return '<p class="muted">Choose your name first.</p>';
   if (swapForm.b === swapForm.a) swapForm.b = '';
-  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive'), first = people.find(c => c.ConsultantID === swapForm.a);
+  const people = (state.consultants || []).filter(c => !gone_(c)), first = people.find(c => c.ConsultantID === swapForm.a);
   // Only people from the same team can swap, so only they are offered.
   const names = (list, sel) => '<option value="">—</option>' + list.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, sel)}>${esc(c.Name)}</option>`).join('');
   const partners = people.filter(c => c.ConsultantID !== swapForm.a && (!first || c.TeamID === first.TeamID));
@@ -563,7 +563,7 @@ function rotaSwitchHtml_() {
   return `<div class="seg"><button aria-pressed="${!myScheduleOpen}" onclick="closeMySchedule()">Everyone</button><button aria-pressed="${myScheduleOpen}" onclick="openMySchedule()">My weeks</button></div>`;
 }
 function myScheduleHtml_() {
-  const people = (state.consultants || []).filter(c => c.CurrentStatus !== 'Inactive'), entries = myScheduleId && currentFullRota_() ? myEntries_() : null;
+  const people = (state.consultants || []).filter(c => !gone_(c)), entries = myScheduleId && currentFullRota_() ? myEntries_() : null;
   const picker = `<label>Your name</label><select onchange="chooseMySchedule(this.value)"><option value="">Choose your name</option>${people.map(c => `<option value="${esc(c.ConsultantID)}"${selAttr(c.ConsultantID, myScheduleId)}>${esc(c.Name)}</option>`).join('')}</select>`;
   if (!myScheduleId) return picker + '<p class="small muted">This device remembers it, and shows your duty at the top.</p>';
   if (!entries) return picker + '<p class="muted">Your weeks are not loaded.</p><div class="btns"><button class="btn secondary" onclick="openMySchedule()">Try again</button></div>';
@@ -752,7 +752,7 @@ function auditSentence_(x) {
     MANUAL_ROTA_PUBLISHED: `edited ${week(d.weekStart, d.weekNo)} by hand${amend}${why}`,
     ROTA_DRAFT_CREATED: 'created a draft' + amend, ROTA_DRAFT_DELETED: 'deleted a draft' + amend, ROTA_DRAFT_PUBLISHED: 'published a draft' + amend,
     ROTA_VERSION_VOIDED: 'voided a version' + amend + why, ROTA_VERSION_RESTORED: 'restored an older version' + amend + why, ROTA_EXPORTED: 'downloaded the rota' + amend,
-    CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `marked ${consultantName(x.TargetID)} inactive from ${d.inactiveFrom ? niceDate_(d.inactiveFrom) : 'a date not recorded'}${amend}`,
+    CONSULTANT_CREATED: `added ${who} to ${team}`, CONSULTANT_UPDATED: `changed the settings of ${who}`, CONSULTANT_INACTIVATED: `removed ${consultantName(x.TargetID)} from ${d.inactiveFrom ? niceDate_(d.inactiveFrom) : 'a date not recorded'}${amend}`,
     TEAM_CREATED: `created the team ${who}`, TEAM_UPDATED: `changed the team ${who}`, SUBTEAM_COVERAGE_CHOICE: `chose ${d.subTeam} as the post to cover in the week of ${d.weekStart ? niceDate_(d.weekStart) : '-'}`,
     SUBADMIN_CREATED: `added the sub-admin ${who}`, SUBADMIN_UPDATED: `changed the sub-admin ${who}`, HOLIDAYS_SAVED: 'saved the holiday list',
     BACKUP_CREATED: 'made a backup' + (d.problem ? ', with a warning' : ''), BACKUP_CHECKED: 'tested the newest backup' + (d.problems ? ' and found problems' : ': complete'),

@@ -826,7 +826,7 @@ function featureFns() {
   Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null, addEventListener: noop } });
   vm.createContext(ctx);
   const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
-  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_', 'niceDate_', 'niceRange_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
+  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_', 'niceDate_', 'niceRange_', 'gone_', 'todaySaudiISO_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
   vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
   return ctx;
 }
@@ -1030,6 +1030,24 @@ test('Screens: the to-do list warns before the rota ends and about leave that st
   assert.deepStrictEqual(items('2027-05-07'), ['3 leave requests are waiting, 1 starting within two weeks']);
   assert.strictEqual(items('2027-05-08')[1], 'The rota ends on 3 Jul 2027, and the next one is not made yet');
   assert.ok(!items('2027-05-08', [{ Status: 'Draft', EndDate: '2028-07-01' }]).some(x => /rota ends/.test(x)));
+});
+
+test('Remove: finished weeks and the current one keep the name, coming weeks are shared out in a draft', () => {
+  const { env, t } = signedIn(), rows = () => env.getVersionAssignments_(env.getLatestVersion_().VersionID).map(r => [r.WeekStart, r.AssignmentPlace, r.ConsultantID].join()).sort();
+  const from = vm.runInContext('iso_(addDays_(startOfWeekSunday_(new Date()),7))', env), was = rows();
+  const r = api(env, 'confirmInactivity', [t, { ConsultantID: 'D', InactiveFrom: from }]); assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(rows(), was, 'nothing official changes before publishing');
+  assert.strictEqual(api(env, 'publishDraftRota', [t, r.result.version.VersionID]).ok, true);
+  const now = rows(), early = x => x.slice(0, 10) < from;
+  assert.deepStrictEqual(now.filter(early), was.filter(early));
+  assert.ok(now.filter(x => !early(x) && /,D$/.test(x)).every(x => /,Inactive,/.test(x)));
+  const weeks = api(env, 'getLatestRotaView', []).result.weeks, name = env.readObjects_('Consultants').find(c => c.ConsultantID === 'D').Name, named = w => JSON.stringify(w.teams).includes(JSON.stringify(name));
+  assert.deepStrictEqual(weeks.map(named), Array.from(new Set(was.map(x => x.slice(0, 10)))).sort().map(d => d < from));
+});
+
+test('Screens: someone leaves the lists on the date, not before', () => {
+  const f = featureFns(), day = n => f.addDaysISO_(f.todaySaudiISO_(), n), gone = (from, status) => f.gone_({ InactiveFrom: from, CurrentStatus: status });
+  assert.deepStrictEqual([gone('', 'Active'), gone(day(1), 'Inactive'), gone(day(0), 'Active'), gone('2026-11-01', 'Active'), gone('', 'Inactive')], [false, false, true, true, true]);
 });
 
 // ---------- calendar helper (its own Apps Script project) ----------

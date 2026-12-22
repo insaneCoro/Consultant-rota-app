@@ -1,13 +1,13 @@
 // Offline support. Bump CACHE_NAME and the ?v= values (here and in index.html) on each release.
-const CACHE_NAME = 'ctu-rota-v3.15.2';
+const CACHE_NAME = 'ctu-rota-v3.15.3';
 const PAGE = './index.html';
 const APP_SHELL = [
   PAGE,
-  './features.js?v=3.15.2',
-  './manifest.webmanifest?v=3.15.2',
-  './icons/header-logo-small.png?v=3.15.2',
-  './icons/favicon.png?v=3.15.2',
-  './icons/apple-touch-icon.png?v=3.15.2'
+  './features.js?v=3.15.3',
+  './manifest.webmanifest?v=3.15.3',
+  './icons/header-logo-small.png?v=3.15.3',
+  './icons/favicon.png?v=3.15.3',
+  './icons/apple-touch-icon.png?v=3.15.3'
 ];
 const SLOW_MS = 4000; // on a weak signal, show the saved page instead of a blank screen
 

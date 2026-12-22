@@ -460,16 +460,22 @@ function downloadMyCalendar() {
 // ---------- Calendar that updates itself ----------
 // Address of the calendar helper (apps-script/calendar). While it is empty, the calendar file is offered instead.
 const CALENDAR_HELPER_URL = 'https://script.google.com/macros/s/AKfycbwUf_49wDWSKtv7-70Ij5mk2AdFUTHk2v3A-5oCjnEnxSi954C7hGrvH5tmoU5Nrgn9Kg/exec';
-let calendarIds = null, calendarIdsLoading = false;
+const CALENDARS_KEY = 'rotaCalendars';
+let calendarIds = null, calendarIdsAsked = false, calendarIdsFailed = false;
+// The list from last time is used at once, so the button does not change while the page is open.
+try { calendarIds = JSON.parse(safeLocalGet(CALENDARS_KEY) || 'null'); } catch (e) { /* asked again below */ }
 // Consultants whose calendar is ready. Asked once per visit, only when My weeks is open.
 async function loadCalendarIds_() {
-  if (!CALENDAR_HELPER_URL || calendarIds || calendarIdsLoading) return;
-  calendarIdsLoading = true;
+  if (!CALENDAR_HELPER_URL || calendarIdsAsked) return;
+  calendarIdsAsked = true;
+  const shown = calendarHtml_().button, stop = new AbortController(), timer = setTimeout(() => stop.abort(), 10000);
   try {
-    const r = await (await fetch(CALENDAR_HELPER_URL + '?format=json')).json();
-    if (r && r.ok) { calendarIds = r.calendars || {}; if (currentTab === 'rota' && myScheduleOpen) renderRota(); }
-  } catch (e) { /* the calendar file is still offered */ }
-  finally { calendarIdsLoading = false; }
+    const r = await (await fetch(CALENDAR_HELPER_URL + '?format=json', { signal: stop.signal })).json();
+    if (!r || !r.ok) throw new Error('No calendar list');
+    calendarIds = r.calendars || {}; safeLocalSet(CALENDARS_KEY, JSON.stringify(calendarIds));
+  } catch (e) { calendarIdsFailed = true; }
+  finally { clearTimeout(timer); }
+  if (currentTab === 'rota' && myScheduleOpen && calendarHtml_().button !== shown) renderRota();
 }
 function myCalendarId_() { return (calendarIds && calendarIds[myScheduleId]) || ''; }
 function calendarLink_(calendarId, apple) {
@@ -478,11 +484,11 @@ function calendarLink_(calendarId, apple) {
 }
 function appleDevice_() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
 function calendarHtml_() {
-  const id = myCalendarId_();
-  if (!id) return { button: '<button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button>', note: '<p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>' };
+  const id = myCalendarId_(), waiting = !id && !!CALENDAR_HELPER_URL && !calendarIds && !calendarIdsFailed;
+  if (!id && !waiting) return { button: '<button class="btn blue" onclick="downloadMyCalendar()">Add to phone calendar</button>', note: '<p class="small muted">The calendar file is a copy. Download it again after the rota changes.</p>' };
   const apple = appleDevice_();
   return {
-    button: `<a class="btn blue" href="${esc(calendarLink_(id, apple))}"${apple ? '' : ' target="_blank" rel="noopener"'}>Add my calendar</a>`,
+    button: waiting ? '<button class="btn blue" disabled>Add my calendar</button>' : `<a class="btn blue" href="${esc(calendarLink_(id, apple))}"${apple ? '' : ' target="_blank" rel="noopener"'}>Add my calendar</a>`,
     note: `<p class="small muted">Add it once. Leave, swaps and other changes then appear by themselves, ${apple ? 'usually within hours, sometimes a day' : 'usually within a few hours'}. This page is always the latest.</p>
       <details class="small muted"><summary>Help with adding it</summary><p>${apple ? 'Tap Subscribe, then Add.' : 'Use your own Google account and tap Add. If the phone does not offer it, open this page on a computer with the same Google account and add it there. It then shows on your phone too.'}</p><p>If you added the older calendar file, delete those duties once.</p></details>`
   };
@@ -780,7 +786,7 @@ async function showVersionChanges(versionId) {
 let healthState = null, backupCheck = null;
 function healthHtml_() {
   const h = healthState, bad = h ? h.checks.filter(c => !c.ok) : [];
-  return `<div class="card" id="healthCard"><h2>Health check</h2><p class="sub">Looks for problems in the official rota. It only reads; nothing is changed.</p>
+  return `<div class="card" id="healthCard"><h2>Health check</h2><p class="sub">Looks for problems in the official rota. It only reads; nothing is changed.</p><p class="small muted">Website ${esc(siteVersion_())} · Backend ${esc((state.app || {}).version || '-')}</p>
     ${!backendHas314_() ? upgradeNotice_('3.14') : `<div class="btns"><button class="btn" onclick="runHealth()">${h ? 'Check again' : 'Run health check'}</button></div>`}
     ${h ? `<p><span class="pill ${bad.length ? 'bad' : 'ok'}">${bad.length ? bad.length + ' to look at' : 'All good'}</span> <span class="small muted">Amendment ${esc(h.amendmentNo)} · ${esc(h.checkedAt)}</span></p>${bad.concat(h.checks.filter(c => c.ok)).map(c => `<div class="checkRow"><span class="pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? 'OK' : 'Check'}</span> ${esc(c.name)}${c.ok ? '' : `<ul>${c.details.map(d => `<li>${esc(d)}</li>`).join('')}${c.more ? `<li>And ${c.more} more.</li>` : ''}</ul>`}</div>`).join('')}` : ''}</div>`;
 }

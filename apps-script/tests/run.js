@@ -534,6 +534,7 @@ test('Staging: refuses a spreadsheet not named STAGING, and drops links to live 
   const before = snapshot(env);
   assert.match(api(env, 'getStartupPayload', []).error, /not named STAGING/);
   assert.throws(() => env.runWeeklyBackup(), /not named STAGING/);
+  assert.throws(() => env.makeBackup_(), /not named STAGING/);
   assert.strictEqual(snapshot(env), before);
   env.__db.name = 'CTU ROTA STAGING';
   const t = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
@@ -576,10 +577,10 @@ test('PIN: weak new PINs are refused, the existing PIN still signs in', () => {
 
 test('Backup: 8 backup days are kept, and repeated backups in one day never push out older days', () => {
   const { env, t } = signedIn(), day = n => '2026-12-' + String(n).padStart(2, '0');
-  for (let d = 1; d <= 10; d++) { env.__setNow(day(d) + 'T03:00:00+03:00'); env.runWeeklyBackup(); }
+  for (let d = 1; d <= 10; d++) { env.__setNow(day(d) + 'T03:00:00+03:00'); env.makeBackup_(); }
   const folder = env.__folders['CTU ROTA Backups'], left = () => folder.files.filter(f => !f.trashed).map(f => f.name.slice(21));
   assert.deepStrictEqual(left().map(n => n.slice(0, 10)), [3, 4, 5, 6, 7, 8, 9, 10].map(day));
-  for (let m = 10; m < 30; m++) { env.__setNow(day(10) + 'T04:' + m + ':00+03:00'); env.runWeeklyBackup(); }
+  for (let m = 10; m < 30; m++) { env.__setNow(day(10) + 'T04:' + m + ':00+03:00'); env.makeBackup_(); }
   assert.strictEqual(left().length, 9, 'first and last copy of the day, plus seven older days');
   assert.ok(left().includes('2026-12-10 03:00') && left().includes('2026-12-10 04:29') && left().some(n => n.startsWith(day(3))));
   assert.ok(t);
@@ -598,17 +599,35 @@ test('Backup: a failure is reported in Setup, a partial one still counts the dat
   assert.strictEqual(api(env, 'createBackupNow', [t]).ok, true);
   assert.strictEqual(status().problem, '');
   env.PropertiesService.getScriptProperties().setProperty('WEEKLY_BACKUP', 'on');
+  env.PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_AT', '2026-11-16 03:00');
   assert.strictEqual(status().overdue, false);
-  env.PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_AT', '2026-12-10 03:00');
+  env.PropertiesService.getScriptProperties().setProperty('LAST_BACKUP_AT', '2026-11-13 03:00');
   assert.strictEqual(status().overdue, true);
 });
 
 test('Backup: a folder in the Drive bin is not reused', () => {
   const { env } = signedIn();
-  env.runWeeklyBackup(); const old = env.__folders['CTU ROTA Backups']; old.trashed = true;
-  env.runWeeklyBackup();
+  env.makeBackup_(); const old = env.__folders['CTU ROTA Backups']; old.trashed = true;
+  env.makeBackup_();
   assert.notStrictEqual(env.__folders['CTU ROTA Backups'], old);
   assert.strictEqual(old.files.length, 1);
+});
+
+test('Backup: the Friday trigger makes one copy a month and tries again after a failure', () => {
+  const { env, t } = signedIn(), props = env.PropertiesService.getScriptProperties(), made = [], late = [];
+  props.setProperty('WEEKLY_BACKUP', 'on'); props.setProperty('LAST_BACKUP_AT', '2026-12-22 12:00');
+  const friday = d => { env.__setNow(d + 'T03:20:00+03:00'); const was = props.getProperty('LAST_BACKUP_AT');
+    if (api(env, 'getBackupStatus', [env.__token]).result && api(env, 'getBackupStatus', [env.__token]).result.overdue) late.push(d);
+    try { env.runWeeklyBackup(); } catch (_) {} if (props.getProperty('LAST_BACKUP_AT') !== was) made.push(d); };
+  for (let x = Date.UTC(2026, 11, 25); x < Date.UTC(2027, 11, 31); x += 7 * 86400000) {
+    const d = new Date(x).toISOString().slice(0, 10);
+    env.__copyFails = d === '2027-03-05' ? 'DB' : '';
+    env.__setNow(d + 'T03:00:00+03:00'); env.__token = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
+    friday(d);
+  }
+  assert.deepStrictEqual(made, ['2027-01-01', '2027-02-05', '2027-03-12', '2027-04-02', '2027-05-07', '2027-06-04', '2027-07-02', '2027-08-06', '2027-09-03', '2027-10-01', '2027-11-05', '2027-12-03']);
+  assert.deepStrictEqual(late.filter(d => d !== '2027-03-12'), []);
+  assert.ok(t);
 });
 
 test('Holidays: damaged, oversized, impossible or outdated lists never overwrite the saved one', () => {
@@ -905,7 +924,7 @@ test('Screens: the to-do list shows what is waiting and stays empty otherwise', 
   const items = (info, versions, conflicts) => plain(f.todoItems_(info, versions, conflicts, meta, '2027-01-12')).map(x => x.text);
   assert.deepStrictEqual(items({ pendingLeave: 0, pendingSwaps: 0, backup: fine }, [{ Status: 'Official' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 1 }]), []);
   assert.deepStrictEqual(items({ pendingLeave: 1, pendingSwaps: 2, backup: Object.assign({}, fine, { overdue: true }) }, [{ Status: 'Draft' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 3 }]),
-    ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 4', 'The weekly backup is overdue']);
+    ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 4', 'The monthly backup is overdue']);
 });
 
 // Optional "1/4": every fourth test, so four processes together run them all exactly once.

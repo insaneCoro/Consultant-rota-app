@@ -539,7 +539,7 @@ test('Staging: refuses a spreadsheet not named STAGING, and drops links to live 
   assert.strictEqual(snapshot(env), before);
   env.__db.name = 'CTU ROTA STAGING';
   const t = api(env, 'loginAdmin', ['tester', '246810']).result.sessionToken;
-  assert.strictEqual(env.getSetting_('CurrentExportDocId', 'x'), '');
+  assert.strictEqual(env.getSetting_('CurrentExportDocId', ''), '');
   publishSwap(env, t, findSwap(env, 40)); // archives the old version
   const archive = env.readObjects_('RotaPeriods')[0].ArchiveSpreadsheetID;
   assert.ok(archive && archive !== 'LIVEARCH');

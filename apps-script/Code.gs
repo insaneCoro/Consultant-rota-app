@@ -8,7 +8,7 @@
 const APP = {
   timezone: 'Asia/Riyadh',
   title: 'CTU ROTA',
-  version: '3.14.2'
+  version: '3.14.3'
 };
 
 const SHEETS = {
@@ -586,7 +586,7 @@ function publishManualEditedWeek(adminPin, data) {
     // never be retrospectively overwritten through routine Manual Edit.
     if (weekStart < startOfWeekSunday_(new Date()))
       throw new Error('Completed rota weeks are read-only. Use the audit/restore process for historical records.');
-    const reason = String(data.reason || '').trim() || `Manual week ${weekNo} rota edit with subsequent rota recalculation`;
+    const reason = String(data.reason || '').trim() || `Manual edit of ${weekNameWithDate_(weekStart)} with subsequent rota recalculation`;
     version = createRotaVersion_({ PeriodID: latest.PeriodID, AmendmentNo: nextAmendmentNoForPeriod_(latest.PeriodID), Status: 'Draft', Type: 'Manual rota edit + recalculation', StartDate: latest.StartDate, EndDate: latest.EndDate, Weeks: weeks, EffectiveFrom: weekStartIso, Reason: reason, BasedOnVersionID: latest.VersionID });
     const editMap = {};
     edits.forEach(e => { const teamId = String(e.teamId || '').trim(); if (teamId) editMap[teamId] = e; });
@@ -608,7 +608,7 @@ function publishManualEditedWeek(adminPin, data) {
       // builds may submit fields before the new structure becomes effective.
       if (isSubTeamConfigured_(teamConfig) && !isSubTeamActiveForWeek_(teamConfig,weekStartIso) &&
           (e.subTeamFieldsSubmitted || parseManualNames_(e.tcuText).length || parseManualNames_(e.emcuText).length || parseManualNames_(e.reserveText).length)) {
-        throw new Error('Sub-teams are configured but not active in Week '+weekNo+'. Activate the structure for this Sunday in Manual Edit, then reload the week before publishing. No rota was changed.');
+        throw new Error('Sub-teams are configured but not active in '+weekName_(weekStart)+'. Activate the structure for this Sunday in Manual Edit, then reload the week before publishing. No rota was changed.');
       }
       if (isSubTeamActiveForWeek_(teamConfig,weekStartIso)) {
         const roles = subTeamNames_(teamMap_()[teamId]);
@@ -639,14 +639,14 @@ function publishManualEditedWeek(adminPin, data) {
     }
     appendRows_(SHEETS.RotaAssignments, finalRows);
     appendConflicts_(version.VersionID, conflicts);
-    appendOverride_({ VersionID: version.VersionID, requestType: 'Manual edit', requestId: `Week ${weekNo}`, ruleBroken: 'Admin manual rota amendment', reason: reason });
+    appendOverride_({ VersionID: version.VersionID, requestType: 'Manual edit', requestId: weekNameWithDate_(weekStart), ruleBroken: 'Admin manual rota amendment', reason: reason });
     updateRow_(SHEETS.RotaVersions, 'VersionID', version.VersionID, { Status: 'Official' });
     madeOfficial = true;
     archiveVersion_(latest.VersionID);
     version.Status = 'Official';
-    appendAudit_(session, 'MANUAL_ROTA_PUBLISHED', 'RotaVersion', version.VersionID, { amendmentNo: version.AmendmentNo, weekNo: weekNo, reason: reason, conflictCount: conflicts.length });
+    appendAudit_(session, 'MANUAL_ROTA_PUBLISHED', 'RotaVersion', version.VersionID, { amendmentNo: version.AmendmentNo, weekNo: weekNo, weekStart: weekStartIso, reason: reason, conflictCount: conflicts.length });
     warmPublicStartupCache_();
-    return { ok: true, message: `Manual rota edit published as Amendment ${version.AmendmentNo}. Week ${weekNo} was kept as edited, and subsequent weeks were recalculated.`, version: version, conflicts: conflicts, swapWarning: swapWarning_(latest.PeriodID, originalRows, finalRows) };
+    return { ok: true, message: `Manual rota edit published as Amendment ${version.AmendmentNo}. ${weekName_(weekStart)} was kept as edited, and subsequent weeks were recalculated.`, version: version, conflicts: conflicts, swapWarning: swapWarning_(latest.PeriodID, originalRows, finalRows) };
   } catch (err) {
     if (version && version.VersionID) {
       if (madeOfficial && latest) {
@@ -1212,7 +1212,7 @@ function createDraftRota(adminPin, params) {
       EndDate: latest.EndDate,
       Weeks: weeks,
       EffectiveFrom: iso_(start),
-      Reason: `Draft generated for ${getTeamName_(selectedTeamId)} from Week ${fromWeekNo}; other teams unchanged`,
+      Reason: `Draft generated for ${getTeamName_(selectedTeamId)} from ${weekNameWithDate_(start)}; other teams unchanged`,
       BasedOnVersionID: latest.VersionID
     });
 
@@ -1260,7 +1260,7 @@ function createDraftRota(adminPin, params) {
     appendAudit_(authenticateAdmin_(adminPin), 'ROTA_DRAFT_CREATED', 'RotaVersion', version.VersionID, { periodId: latest.PeriodID, amendmentNo: version.AmendmentNo, teamId: selectedTeamId, fromWeekNo: fromWeekNo, conflictCount: result.conflicts.length });
     return {
       ok: true,
-      message: `${getTeamName_(selectedTeamId)} draft Amendment ${version.AmendmentNo} created inside ${latest.PeriodName || 'the active rota period'} from Week ${fromWeekNo}. Users still see the current official amendment until you publish. Conflicts/warnings: ${result.conflicts.length}`,
+      message: `${getTeamName_(selectedTeamId)} draft Amendment ${version.AmendmentNo} created inside ${latest.PeriodName || 'the active rota period'} from ${weekName_(start)}. Users still see the current official amendment until you publish. Conflicts/warnings: ${result.conflicts.length}`,
       version: enrichVersionWithPeriod_(version),
       conflicts: result.conflicts
     };
@@ -1641,7 +1641,7 @@ function leaveStaffingOutlook_(simulation, latest, leave, fromWeekNo) {
     const out = []; let i = 0;
     while (i < list.length) {
       let j = i; while (j + 1 < list.length && list[j + 1].weekNo === list[j].weekNo + 1) j++;
-      out.push((i === j ? 'Week ' + list[i].weekNo : 'Weeks ' + list[i].weekNo + '-' + list[j].weekNo) +
+      out.push((i === j ? weekName_(list[i].weekStart) : 'Weeks ' + calendarWeekNo_(list[i].weekStart) + '-' + calendarWeekNo_(list[j].weekStart)) +
         ' (' + dateOnlyNice_(list[i].weekStart) + ' - ' + dateOnlyNice_(list[j].weekEnd) + ')');
       i = j + 1;
     }
@@ -1659,7 +1659,7 @@ function leaveStaffingOutlook_(simulation, latest, leave, fromWeekNo) {
   const three = leaveWeeks.filter(x => x.available === 3);
   if (three.length) lines.push({ tone: 'warn', text: span(three) + ': 3 consultants available.' });
   const b2bWeeks = {};
-  weeksOut.forEach(x => x.backToBack.forEach(n => (b2bWeeks[n] = b2bWeeks[n] || []).push(x.weekNo)));
+  weeksOut.forEach(x => x.backToBack.forEach(n => (b2bWeeks[n] = b2bWeeks[n] || []).push(calendarWeekNo_(x.weekStart))));
   const b2b = Object.keys(b2bWeeks).map(n => n + ' (week' + (b2bWeeks[n].length > 1 ? 's ' : ' ') + b2bWeeks[n].join(', ') + ')');
   if (b2b.length) lines.push({ tone: 'warn', text: 'Back-to-back inpatient weeks: ' + b2b.join(', ') + '.' });
   else if (weeksOut.length) lines.push({ tone: 'ok', text: 'No one works back-to-back inpatient weeks.' });
@@ -1669,7 +1669,7 @@ function leaveStaffingOutlook_(simulation, latest, leave, fromWeekNo) {
   const back = weeksOut.find(x => x.weekNo > leaveEndWeek && x.onLeave.indexOf(who) === -1);
   if (back) {
     const role = back.inpatient.indexOf(who) !== -1 ? 'inpatient' : back.offDuty.indexOf(who) !== -1 ? 'Off-duty' : 'OPD';
-    lines.push({ tone: 'info', text: who + ' returns in week ' + back.weekNo + ' (' + dateOnlyNice_(back.weekStart) + ') and is scheduled for ' + role + '.' });
+    lines.push({ tone: 'info', text: who + ' returns in week ' + calendarWeekNo_(back.weekStart) + ' (' + dateOnlyNice_(back.weekStart) + ') and is scheduled for ' + role + '.' });
   }
   return { fromWeek: fromWeek, toWeek: toWeek, weeks: weeksOut, lines: lines };
 }
@@ -2139,7 +2139,7 @@ function validateManualEditedWeek_(rows, weekNo, editMap) {
         const previous = rows.find(p => String(p.TeamID)===String(teamId) && p.ConsultantID===r.ConsultantID &&
           Number(p.WeekNo)===weekNo-1 && (p.AssignmentPlace==='Team' || clinicalRoles.indexOf(p.AssignmentPlace)!==-1));
         if (previous) conflicts.push(conflict_(ctx,'Yellow','MANUAL_CONSECUTIVE_INPATIENT',
-          displayNameFromAssignment_(r,consultantMap_())+' assigned inpatient in consecutive Weeks '+(weekNo-1)+' and '+weekNo+'.'));
+          displayNameFromAssignment_(r,consultantMap_())+' assigned inpatient in consecutive Weeks '+calendarWeekNo_(addDays_(ctx.weekStart,-7))+' and '+calendarWeekNo_(ctx.weekStart)+'.'));
         const twoWeeksAgo = rows.find(p => String(p.TeamID)===String(teamId) && p.ConsultantID===r.ConsultantID &&
           Number(p.WeekNo)===weekNo-2 && (p.AssignmentPlace==='Team' || clinicalRoles.indexOf(p.AssignmentPlace)!==-1));
         if (twoWeeksAgo && !previous) conflicts.push(conflict_(ctx,'Yellow','MANUAL_RAPID_INPATIENT_RETURN',
@@ -2166,7 +2166,7 @@ function validateManualEditedWeek_(rows, weekNo, editMap) {
         const previous = rows.find(p => String(p.TeamID) === String(teamId) && p.ConsultantID === r.ConsultantID &&
           p.AssignmentPlace === 'Off-duty' && Number(p.WeekNo) < weekNo && Number(p.WeekNo) >= weekNo-2);
         if (previous) throw new Error('Manual edit blocked: '+displayNameFromAssignment_(r, consultantMap_())+
-          ' was already Off-duty in Week '+previous.WeekNo+'. Keep at least three weeks between Off-duty assignments.');
+          ' was already Off-duty in '+weekName_(previous.WeekStart)+'. Keep at least three weeks between Off-duty assignments.');
         const priorInpatient=rows.find(p => String(p.TeamID)===String(teamId) && p.ConsultantID===r.ConsultantID &&
           Number(p.WeekNo)===weekNo-1 && (p.AssignmentPlace==='Team' || subTeamNames_(teams[teamId]).indexOf(p.AssignmentPlace)!==-1));
         if (priorInpatient) conflicts.push(conflict_(ctx,'Yellow','MANUAL_INPATIENT_TO_OFF',
@@ -2252,7 +2252,7 @@ function populateRotaExportDoc_(doc, latest, view) {
   view.weeks.forEach(week => {
     week.teams.forEach(t => {
       const dataRow = [
-        String(week.weekNo),
+        String(calendarWeekNo_(rotaWeekStart_(latest.StartDate, week.weekNo))),
         week.periodExport || datesOnlyPeriodFromNicePeriod_(week.period),
         t.teamName,
         peopleText_(t.Team),
@@ -2410,7 +2410,7 @@ function createStaffingDraftFromDate_(effectiveDateISO,teamIds,type,reason) {
     // destructive delete if a Sheets call fails midway through a batch update.
     if(oldDraft)updateRow_(SHEETS.RotaVersions,'VersionID',oldDraft.VersionID,{Status:'Superseded'});
     return {message:'Staffing draft '+version.AmendmentNo+' ready for '+teams.map(getTeamName_).join(' and ')+
-      ' from Week '+effectiveWeek+'. Added/updated consultants are included. Earlier weeks and other teams are protected. Review before publishing.',
+      ' from '+weekName_(rotaWeekStart_(start,effectiveWeek))+'. Added/updated consultants are included. Earlier weeks and other teams are protected. Review before publishing.',
       version:version,conflicts:result.conflicts};
   }catch(err){
     try{deleteRowsWhere_(SHEETS.RotaAssignments,r=>r.VersionID===version.VersionID);}catch(_){}
@@ -2458,7 +2458,7 @@ function createAmendmentFromDate_(effectiveDateISO, type, reason, overrideLog, a
     archiveVersion_(latest.VersionID);
     version.Status='Official';warmPublicStartupCache_();
     return {message:'Published Amendment '+version.AmendmentNo+' for '+teams.map(getTeamName_).join(', ')+
-      ' from Week '+effectiveWeek+'. Earlier weeks and other teams were preserved.',version:version,conflicts:result.conflicts,amendmentCreated:true,
+      ' from '+weekName_(rotaWeekStart_(start,effectiveWeek))+'. Earlier weeks and other teams were preserved.',version:version,conflicts:result.conflicts,amendmentCreated:true,
       swapWarning:swapWarning_(latest.PeriodID,original,result.rows)};
   }catch(err){
     if(madeOfficial){restoreOfficialAfterRollback_(latest);try{updateRow_(SHEETS.RotaVersions,'VersionID',version.VersionID,{Status:'Draft'});}catch(_){}}
@@ -2730,17 +2730,17 @@ function buildSubTeamWeekRows_(ctx) {
     !returnedFromLeaveThisWeek_(ctx,c) && !firstEligibleWeek(c) &&
     isOffDutyIntervalSafe_(c,ctx.state,week) && ctx.state.prevOff[teamId] !== c.ConsultantID;
   if (manualOff && (!shouldOff || !availableById[manualOff] || !eligibleOff(availableById[manualOff]))) {
-    throw new Error('Manual seed: selected Off-duty consultant is unavailable or violates the minimum 3-week Off-duty interval for '+ctx.team.TeamName+' Week '+week+'.');
+    throw new Error('Manual seed: selected Off-duty consultant is unavailable or violates the minimum 3-week Off-duty interval for '+ctx.team.TeamName+' '+weekName_(ctx.weekStart)+'.');
   }
   requested.forEach((id,i) => {
     if (id && availableById[id] && !consultantAllowedInSubTeam_(availableById[id],roles[i],roles,start)) throw new Error('Manual seed: consultant is restricted to a different sub-team ('+roles[i]+').');
-    if (id && !availableById[id]) throw new Error('Manual seed: consultant for '+roles[i]+' is unavailable in '+ctx.team.TeamName+' Week '+week+'.');
+    if (id && !availableById[id]) throw new Error('Manual seed: consultant for '+roles[i]+' is unavailable in '+ctx.team.TeamName+' '+weekName_(ctx.weekStart)+'.');
   });
   if (requested[0] && requested[0] === requested[1]) {
-    throw new Error('Manual seed: consultant unavailable or already assigned; the same consultant cannot cover both sub-teams in Week '+week+'.');
+    throw new Error('Manual seed: consultant unavailable or already assigned; the same consultant cannot cover both sub-teams in '+weekName_(ctx.weekStart)+'.');
   }
   if (manualOff && requested.indexOf(manualOff) !== -1) {
-    throw new Error('Manual seed: a consultant cannot be both inpatient and Off-duty in Week '+week+'.');
+    throw new Error('Manual seed: a consultant cannot be both inpatient and Off-duty in '+weekName_(ctx.weekStart)+'.');
   }
 
   const assignments = [];
@@ -2749,7 +2749,7 @@ function buildSubTeamWeekRows_(ctx) {
     const selected = roles.find((role,i) => requested[i] === String(single.ConsultantID)) || '';
     const priority = String(selected || getSetting_('SubTeamCoverage|' + teamId + '|' + start, '') || ctx.team.OneConsultantPriority || '').trim();
     if (roles.indexOf(priority) === -1) {
-      throw new Error('One consultant available in '+ctx.team.TeamName+' Week '+week+'. Main admin must select which sub-team to cover before generating or approving the rota.');
+      throw new Error('One consultant available in '+ctx.team.TeamName+' '+weekName_(ctx.weekStart)+'. Main admin must select which sub-team to cover before generating or approving the rota.');
     }
     if (!consultantAllowedInSubTeam_(single,priority,roles,start))
       throw new Error('Single-consultant coverage decision conflicts with the consultant\'s fixed sub-team. Change the coverage choice or Consultant Settings.');
@@ -2871,7 +2871,7 @@ function buildSubTeamWeekRows_(ctx) {
         else conflicts.push(conflict_(ctx,'Red','SUBTEAM_UNCOVERED',role+' uncovered: no available consultant permitted for this sub-team. Review consultant restrictions.'));
       });
     } else if (!options.length) {
-      throw new Error('No valid inpatient/Off-duty combination for '+ctx.team.TeamName+' Week '+week+'. Review the manual seed, consultant sub-team restrictions, and staffing.');
+      throw new Error('No valid inpatient/Off-duty combination for '+ctx.team.TeamName+' '+weekName_(ctx.weekStart)+'. Review the manual seed, consultant sub-team restrictions, and staffing.');
     }
     if (options.length) {
     const best = options[0];
@@ -4915,6 +4915,18 @@ function nice_(dateValue) {
   return Utilities.formatDate(toDate_(dateValue), APP.timezone, 'EEE dd MMM yyyy');
 }
 
+// The week number people see: week 1 is the week (Sunday to Saturday) that contains 1 January.
+// WeekNo in the sheets keeps counting from the start of the rota: the engine needs one unbroken count.
+function calendarWeekNo_(weekStart) {
+  const sunday = Date.parse(iso_(weekStart) + 'T12:00:00Z'), day = 86400000;
+  const jan1 = new Date(Date.UTC(new Date(sunday + 6 * day).getUTCFullYear(), 0, 1, 12));
+  return Math.floor((sunday - (jan1.getTime() - jan1.getUTCDay() * day)) / (7 * day)) + 1;
+}
+function weekName_(weekStart) { return 'Week ' + calendarWeekNo_(weekStart); }
+// For text that is saved: the date keeps it clear whatever numbering was in use.
+function weekNameWithDate_(weekStart) { return weekName_(weekStart) + ' (' + dateOnlyNice_(weekStart) + ')'; }
+function rotaWeekStart_(rotaStart, weekNo) { return addDays_(toDate_(rotaStart), (Number(weekNo) - 1) * 7); }
+
 function dateOnlyNice_(dateValue) {
   return Utilities.formatDate(toDate_(dateValue), APP.timezone, 'dd MMM yyyy');
 }
@@ -5085,14 +5097,14 @@ function runHealthCheck(adminToken) {
     const away = ['Leave', 'Inactive'], notInpatient = ['OPD', 'Off-duty', 'Reserve', 'Leave', 'Inactive'];
     for (let w = 1; w <= weeks; w++) {
       const from = addDays_(start, (w - 1) * 7), to = addDays_(from, 6), rows = byWeek[w] || [];
-      const label = 'Week ' + w + ' (' + iso_(from) + '): ', name = id => (consultants[id] || {}).Name || id;
-      if (!rows.length) { found.missing.push('Week ' + w + ' (' + iso_(from) + ') has no assignments.'); continue; }
+      const label = weekName_(from) + ' (' + iso_(from) + '): ', name = id => (consultants[id] || {}).Name || id;
+      if (!rows.length) { found.missing.push(weekName_(from) + ' (' + iso_(from) + ') has no assignments.'); continue; }
       const people = rows.filter(r => !isManualCoverId_(r.ConsultantID)), places = {};
       people.forEach(r => (places[r.ConsultantID] = places[r.ConsultantID] || []).push(String(r.AssignmentPlace)));
       Object.keys(places).forEach(id => {
         if (places[id].length > 1) found.twice.push(label + name(id) + ' has ' + places[id].join(' and ') + '.');
         run[id] = places[id].some(p => notInpatient.indexOf(p) === -1) ? (run[id] || 0) + 1 : 0;
-        if (from >= thisSunday && run[id] === 3) found.runs.push(name(id) + ' has three or more inpatient weeks in a row, reaching the third in Week ' + w + '.');
+        if (from >= thisSunday && run[id] === 3) found.runs.push(name(id) + ' has three or more inpatient weeks in a row, reaching the third in ' + weekName_(from) + '.');
       });
       Object.keys(run).forEach(id => { if (!places[id]) run[id] = 0; });
       if (from < thisSunday) continue; // finished weeks are history
@@ -5163,29 +5175,29 @@ function swapPlan_(swap) {
   const steps = weeks.map(weekNo => {
     if (!(weekNo >= 1 && weekNo <= Number(latest.Weeks || 52))) throw new Error('Select a valid week.');
     const start = addDays_(toDate_(latest.StartDate), (weekNo - 1) * 7), startIso = iso_(start), endIso = iso_(addDays_(start, 6));
-    if (start <= thisSunday) throw new Error('Week ' + weekNo + ' has already started. Only future weeks can be swapped.');
+    if (start <= thisSunday) throw new Error(weekName_(start) + ' has already started. Only future weeks can be swapped.');
     const pick = c => {
       const own = rows.filter(r => Number(r.WeekNo) === weekNo && r.ConsultantID === c.ConsultantID);
-      if (own.length !== 1) throw new Error(c.Name + ' does not have a single duty in Week ' + weekNo + '.');
+      if (own.length !== 1) throw new Error(c.Name + ' does not have a single duty in ' + weekName_(start) + '.');
       if (own[0].AssignmentPlace === 'Leave' || own[0].AssignmentPlace === 'Inactive' ||
           leaves.some(l => l.ConsultantID === c.ConsultantID && String(l.StartDate).slice(0,10) <= endIso && String(l.EndDate).slice(0,10) >= startIso))
-        throw new Error(c.Name + ' is on leave or inactive in Week ' + weekNo + '.');
+        throw new Error(c.Name + ' is on leave or inactive in ' + weekName_(start) + '.');
       return own[0];
     };
     const rowA = pick(a), rowB = pick(b);
     [a, b].forEach(c => {
       if (!isActiveForWeek_(c, start, addDays_(start, 6)) || isInactiveForWeek_(c, start, addDays_(start, 6)))
-        throw new Error(c.Name + ' is not active in Week ' + weekNo + '.');
+        throw new Error(c.Name + ' is not active in ' + weekName_(start) + '.');
     });
     const agreed = swapDuties_(swap).find(d => d.week === weekNo);
     if (agreed && (agreed.a !== rowA.AssignmentPlace || agreed.b !== rowB.AssignmentPlace))
-      throw new Error('The rota changed after this swap was requested (Week ' + weekNo + '). Reject this request and ask for a new one.');
-    if (String(rowA.TeamID) !== String(rowB.TeamID)) throw new Error('Both consultants must be in the same team for Week ' + weekNo + '.');
-    if (rowA.AssignmentPlace === rowB.AssignmentPlace) throw new Error('Both already have ' + rowA.AssignmentPlace + ' in Week ' + weekNo + ', so there is nothing to swap.');
+      throw new Error('The rota changed after this swap was requested (' + weekName_(start) + '). Reject this request and ask for a new one.');
+    if (String(rowA.TeamID) !== String(rowB.TeamID)) throw new Error('Both consultants must be in the same team for ' + weekName_(start) + '.');
+    if (rowA.AssignmentPlace === rowB.AssignmentPlace) throw new Error('Both already have ' + rowA.AssignmentPlace + ' in ' + weekName_(start) + ', so there is nothing to swap.');
     const team = teams[rowA.TeamID], roles = team && isSubTeamConfigured_(team) ? subTeamNames_(team) : [];
     [[a, rowB.AssignmentPlace], [b, rowA.AssignmentPlace]].forEach(pair => {
       if (roles.indexOf(pair[1]) !== -1 && !consultantAllowedInSubTeam_(pair[0], pair[1], roles, startIso))
-        throw new Error(pair[0].Name + ' is not assigned to cover ' + pair[1] + ' (Week ' + weekNo + ').');
+        throw new Error(pair[0].Name + ' is not assigned to cover ' + pair[1] + ' (' + weekName_(start) + ').');
     });
     return { weekNo: weekNo, weekStart: startIso, rowA: rowA, rowB: rowB,
       aFrom: rowA.AssignmentPlace, bFrom: rowB.AssignmentPlace };
@@ -5195,20 +5207,20 @@ function swapPlan_(swap) {
     [step.rowA, step.rowB].forEach(r => { r.Source = 'Swap'; });
   });
   steps.forEach(step => [[a, step.bFrom], [b, step.aFrom]].forEach(pair => {
-    if (pair[1] === 'Off-duty') assertSwapOffDutyAllowed_(rows, pair[0], step.weekNo);
+    if (pair[1] === 'Off-duty') assertSwapOffDutyAllowed_(rows, pair[0], step.weekNo, step.weekStart);
   }));
   return { latest: latest, rows: rows, a: a, b: b, steps: steps };
 }
 
 // Same Off-duty rules as Manual Edit. A swap does not recalculate later weeks, so
 // the three-week gap is checked in both directions. rows: the rota after the swap.
-function assertSwapOffDutyAllowed_(rows, person, weekNo) {
+function assertSwapOffDutyAllowed_(rows, person, weekNo, weekStart) {
   if (String(person.CanOffDuty) !== 'Yes') throw new Error(person.Name + ' is not eligible for Off-duty in Consultant Settings.');
   const own = rows.filter(r => r.ConsultantID === person.ConsultantID);
   if (own.some(r => Number(r.WeekNo) === weekNo - 1 && r.AssignmentPlace === 'Leave'))
-    throw new Error(person.Name + ' returns from leave in Week ' + weekNo + ', so that week cannot be Off-duty.');
+    throw new Error(person.Name + ' returns from leave in ' + weekName_(weekStart) + ', so that week cannot be Off-duty.');
   const near = own.find(r => r.AssignmentPlace === 'Off-duty' && Number(r.WeekNo) !== weekNo && Math.abs(Number(r.WeekNo) - weekNo) <= 2);
-  if (near) throw new Error(person.Name + ' is also Off-duty in Week ' + near.WeekNo + '. Keep at least three weeks between Off-duty weeks (Week ' + weekNo + ').');
+  if (near) throw new Error(person.Name + ' is also Off-duty in ' + weekName_(near.WeekStart) + '. Keep at least three weeks between Off-duty weeks (' + weekName_(weekStart) + ').');
 }
 
 // The duties both consultants had when the swap was requested: [{ week, a, b }].
@@ -5223,12 +5235,12 @@ function swapInPlace_(swap, rows) {
   return duties.length > 0 && duties.every(d => has(d.week, swap.ConsultantAID, d.b) && has(d.week, swap.ConsultantBID, d.a));
 }
 
-// The approved swaps that are in oldRows but no longer in newRows, e.g. "Dr A / Dr B (Week 40)".
+// The approved swaps that are in oldRows but no longer in newRows, e.g. "Dr A / Dr B (Week 15)".
 function lostSwaps_(periodId, oldRows, newRows) {
   const consultants = consultantMap_(), name = id => (consultants[id] || {}).Name || id;
   return readObjects_(SHEETS.SwapRequests).filter(x => x.VersionID && String(x.PeriodID) === String(periodId) &&
     swapInPlace_(x, oldRows) && !swapInPlace_(x, newRows))
-    .map(x => name(x.ConsultantAID) + ' / ' + name(x.ConsultantBID) + ' (Week ' + swapDuties_(x).map(d => d.week).join(' and ') + ')');
+    .map(x => name(x.ConsultantAID) + ' / ' + name(x.ConsultantBID) + ' (' + swapDuties_(x).map(d => weekName_(oldRows.find(r => Number(r.WeekNo) === d.week).WeekStart)).join(' and ') + ')');
 }
 
 // The rota is already saved when this runs, so a failure here must never undo it.
@@ -5330,7 +5342,8 @@ function submitSwapRequest(data) {
     swap.OriginalDuties = JSON.stringify(plan.steps.map(s => ({ week: s.weekNo, a: s.aFrom, b: s.bFrom })));
     swap.TeamID = plan.a.TeamID;
     appendObject_(SHEETS.SwapRequests, swap);
-    appendAudit_({ name: plan.a.Name, role: 'Consultant', teamId: plan.a.TeamID }, 'SWAP_SUBMITTED', 'SwapRequest', swap.SwapID, { weekA: swap.WeekA, weekB: swap.WeekB });
+    appendAudit_({ name: plan.a.Name, role: 'Consultant', teamId: plan.a.TeamID }, 'SWAP_SUBMITTED', 'SwapRequest', swap.SwapID, 
+      { weekA: swap.WeekA, weekB: swap.WeekB, weekStartA: plan.steps[0].weekStart, weekStartB: plan.steps[1] ? plan.steps[1].weekStart : '' });
     return { ok: true, message: 'Swap request sent to the administrator for approval.' };
   } finally {
     lock.releaseLock();
@@ -5386,7 +5399,7 @@ function swapConflicts_(plan) {
     const run = rows => inpatient(rows, c.ConsultantID, w - 1) && inpatient(rows, c.ConsultantID, w);
     if (!run(plan.rows) || run(before)) return;
     const ctx = { weekNo: w, weekStart: addDays_(toDate_(plan.latest.StartDate), (w - 1) * 7), team: teams[s.rowA.TeamID] || { TeamID: s.rowA.TeamID } };
-    added[c.ConsultantID + '|' + w] = conflict_(ctx, 'Yellow', 'SWAP_CONSECUTIVE_INPATIENT', c.Name + ' is inpatient in consecutive Weeks ' + (w - 1) + ' and ' + w + ' because of a swap.');
+    added[c.ConsultantID + '|' + w] = conflict_(ctx, 'Yellow', 'SWAP_CONSECUTIVE_INPATIENT', c.Name + ' is inpatient in consecutive Weeks ' + calendarWeekNo_(addDays_(ctx.weekStart, -7)) + ' and ' + calendarWeekNo_(ctx.weekStart) + ' because of a swap.');
   })));
   return kept.concat(Object.keys(added).map(k => added[k]));
 }
@@ -5403,7 +5416,7 @@ function createSwapDraft(adminToken, swapId) {
     const plan = swapPlan_(swap), latest = plan.latest;
     const version = createRotaVersion_({ PeriodID: latest.PeriodID, AmendmentNo: nextAmendmentNoForPeriod_(latest.PeriodID), Status: 'Draft', Type: 'Swap draft',
       StartDate: latest.StartDate, EndDate: latest.EndDate, Weeks: latest.Weeks, EffectiveFrom: plan.steps.map(s => s.weekStart).sort()[0],
-      Reason: 'Swap: ' + plan.a.Name + ' / ' + plan.b.Name + ' in Week ' + plan.steps.map(s => s.weekNo).join(' and '), BasedOnVersionID: latest.VersionID });
+      Reason: 'Swap: ' + plan.a.Name + ' / ' + plan.b.Name + ' in ' + plan.steps.map(s => weekNameWithDate_(s.weekStart)).join(' and '), BasedOnVersionID: latest.VersionID });
     try {
       appendRows_(SHEETS.RotaAssignments, plan.rows.map(r => Object.assign({}, r, { VersionID: version.VersionID, PeriodID: latest.PeriodID })));
       appendConflicts_(version.VersionID, swapConflicts_(plan));

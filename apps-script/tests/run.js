@@ -418,9 +418,9 @@ test('Swap: Off-duty rules match Manual Edit, and inactive consultants are refus
   assert.ok(gap > 0, 'seed rota must contain a too-close case');
   // First week back from leave, eligibility and inactivity, on a pair checked directly.
   const person = { Name: 'X', ConsultantID: 'X', CanOffDuty: 'Yes' }, row = (w, p) => ({ ConsultantID: 'X', WeekNo: w, AssignmentPlace: p });
-  assert.throws(() => env.assertSwapOffDutyAllowed_([row(9, 'Leave'), row(10, 'Off-duty')], person, 10), /returns from leave/);
-  assert.throws(() => env.assertSwapOffDutyAllowed_([row(10, 'Off-duty')], Object.assign({}, person, { CanOffDuty: 'No' }), 10), /not eligible/);
-  env.assertSwapOffDutyAllowed_([row(7, 'Off-duty'), row(10, 'Off-duty'), row(13, 'Off-duty')], person, 10); // exactly three weeks is fine
+  assert.throws(() => env.assertSwapOffDutyAllowed_([row(9, 'Leave'), row(10, 'Off-duty')], person, 10, '2026-09-06'), /returns from leave in Week 37/);
+  assert.throws(() => env.assertSwapOffDutyAllowed_([row(10, 'Off-duty')], Object.assign({}, person, { CanOffDuty: 'No' }), 10, '2026-09-06'), /not eligible/);
+  env.assertSwapOffDutyAllowed_([row(7, 'Off-duty'), row(10, 'Off-duty'), row(13, 'Off-duty')], person, 10, '2026-09-06'); // exactly three weeks is fine
   if (fair) assert.strictEqual(api(env, 'submitSwapRequest', [fair]).ok, true);
   const req = findSwap(env, 44);
   env.updateRow_('Consultants', 'ConsultantID', req.ConsultantBID, { InactiveFrom: weekISO(env, 42) });
@@ -439,7 +439,7 @@ test('Swap: a later leave approval names the swap it removed and marks it Overwr
     if (place(req.ConsultantAID) === 'OPD' && place(req.ConsultantBID) === 'TCU') {
       kept++; assert.strictEqual(out.swapWarning, ''); assert.strictEqual(swapStatus(env, t, done.swapId), 'Published');
     } else {
-      lost++; assert.match(out.swapWarning, /Week 40.*Overwritten/); assert.strictEqual(swapStatus(env, t, done.swapId), 'Overwritten');
+      lost++; assert.match(out.swapWarning, /Week 15.*Overwritten/); assert.strictEqual(swapStatus(env, t, done.swapId), 'Overwritten');
     }
   });
   assert.ok(lost > 0, 'at least one case must actually lose the swap');
@@ -806,10 +806,56 @@ function featureFns() {
   ['renderActiveTab', 'renderRota', 'renderLeave', 'renderSettings', 'refreshNav', 'renderAdmin', 'render', 'chip', 'renderAuditLog'].forEach(n => ctx[n] = noop);
   Object.assign(ctx, { adminUnlocked: false, state: {}, document: { querySelector: () => null } });
   vm.createContext(ctx);
+  const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
+  ['calendarWeekNo_', 'weekNum_', 'conflictText_', 'weekStartISO_', 'dmy_', 'reasonText_'].forEach(n => vm.runInContext(page.match(new RegExp('^function ' + n + '\\(.*?(?:^}|\\}$)', 'ms'))[0], ctx));
   vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'features.js'), 'utf8'), ctx);
   return ctx;
 }
 const plain = x => JSON.parse(JSON.stringify(x));
+
+test('Week numbers: week 1 holds 1 January, on the screens and in the backend alike', () => {
+  const { env } = signedIn(), f = featureFns();
+  [['2026-07-05', 28], ['2026-12-20', 52], ['2026-12-27', 1], ['2027-01-03', 2], ['2027-06-27', 27], ['2022-12-25', 53], ['2023-01-01', 1], ['2028-12-24', 53], ['2028-12-31', 1]]
+    .forEach(([day, n]) => assert.deepStrictEqual([day, env.calendarWeekNo_(day), f.calendarWeekNo_(day, 1)], [day, n, n]));
+  let day = Date.UTC(2020, 0, 5, 12);
+  for (let i = 0, last = 1; i < 1600; i++, day += 7 * 86400000) {
+    const iso = new Date(day).toISOString().slice(0, 10), n = f.calendarWeekNo_(iso, 1);
+    assert.strictEqual(env.calendarWeekNo_(iso), n); assert.ok(n === last + 1 || (n === 1 && last >= 52), iso); last = n;
+    assert.strictEqual(f.calendarWeekNo_('2020-01-05', i + 1), n);
+  }
+});
+
+test('Week numbers: shown and saved text uses them, the data keeps the rota count', () => {
+  const { env, t } = signedIn(), f = featureFns(), req = findSwap(env, 40);
+  publishSwap(env, t, req);
+  const latest = env.getLatestVersion_(), log = env.readObjects_('AuditLog').find(x => x.Action === 'SWAP_SUBMITTED');
+  assert.match(latest.Reason, /in Week 15 \(04 Apr 2027\)/);
+  assert.strictEqual(Number(env.readObjects_('SwapRequests')[0].WeekA), 40);
+  assert.strictEqual(Math.max(...env.getVersionAssignments_(latest.VersionID).map(r => Number(r.WeekNo))), 52);
+  f.consultantName = id => id;
+  assert.match(f.auditSentence_(log).text, /a swap for Week 15 \(4 Apr\)/);
+  assert.match(f.auditSentence_({ Action: 'SWAP_SUBMITTED', Details: '{"weekA":40}' }).text, /Week 40 of the rota/);
+  f.state.latestVersion = { StartDate: '2026-07-05' };
+  assert.strictEqual(f.conflictText_({ WeekNo: 26, Message: 'Dr A assigned inpatient in consecutive Weeks 25 and 26.' }), 'Dr A assigned inpatient in consecutive Weeks 52 and 1.');
+  assert.strictEqual(f.conflictText_({ WeekNo: 26, Message: 'Dr A assigned inpatient in consecutive Weeks 52 and 1.' }), 'Dr A assigned inpatient in consecutive Weeks 52 and 1.');
+});
+
+test('Week numbers: old history shows the calendar number, saved text is untouched', () => {
+  const f = featureFns(), r = x => f.reasonText_(x, '2026-07-05');
+  f.consultantName = id => id;
+  assert.strictEqual(r('Swap: Dr A / Dr B in Week 40 and 42 | PUBLISHED: x'), 'Swap: Dr A / Dr B in Week 15 (04 Apr 2027) and Week 17 (18 Apr 2027) | PUBLISHED: x');
+  assert.strictEqual(r('Draft generated for Med from Week 26; other teams unchanged'), 'Draft generated for Med from Week 1 (27 Dec 2026); other teams unchanged');
+  assert.strictEqual(r('Manual week 25 rota edit with subsequent rota recalculation'), 'Manual edit of Week 52 (20 Dec 2026) with subsequent rota recalculation');
+  ['Swap: Dr A / Dr B in Week 15 (04 Apr 2027)', 'Draft generated for Med from Week 1 (27 Dec 2026); other teams unchanged', 'Cover needed in Week 30'].forEach(x => assert.strictEqual(r(x), x));
+  assert.strictEqual(f.reasonText_('Swap: A / B in Week 40', ''), 'Swap: A / B in Week 40');
+  const v = (id, day, start) => ({ VersionID: id, CreatedAt: day, StartDate: start });
+  f.state.rotaVersions = [v('V9', '2027-07-01', '2027-07-04'), v('V2', '2026-07-01', '2026-07-05')];
+  const say = (Action, d, more) => f.auditSentence_(Object.assign({ Action, Details: JSON.stringify(d), Timestamp: '2026-12-01 10:00:00' }, more)).text;
+  assert.strictEqual(say('SWAP_SUBMITTED', { weekA: 40, weekB: 42 }), 'asked for a swap for Week 15 (4 Apr) and Week 17 (18 Apr)');
+  assert.strictEqual(say('ADMIN_LOGIN', {}), 'signed in');
+  assert.match(say('MANUAL_ROTA_PUBLISHED', { weekNo: 1 }, { TargetID: 'V9', Timestamp: '2027-08-01' }), /Week 28 \(4 Jul\)/);
+  assert.match(say('SWAP_SUBMITTED', { weekA: 40 }, { Timestamp: '2027-08-01' }), /Week 40 of the rota/, 'two rotas are possible, so no guess');
+});
 
 test('Screens: fairness counts share over available weeks and finds runs', () => {
   const f = featureFns();
@@ -859,7 +905,7 @@ test('Screens: the to-do list shows what is waiting and stays empty otherwise', 
   const items = (info, versions, conflicts) => plain(f.todoItems_(info, versions, conflicts, meta, '2027-01-12')).map(x => x.text);
   assert.deepStrictEqual(items({ pendingLeave: 0, pendingSwaps: 0, backup: fine }, [{ Status: 'Official' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 1 }]), []);
   assert.deepStrictEqual(items({ pendingLeave: 1, pendingSwaps: 2, backup: Object.assign({}, fine, { overdue: true }) }, [{ Status: 'Draft' }], [{ Rule: 'SUBTEAM_UNCOVERED', WeekNo: 3 }]),
-    ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 3', 'The weekly backup is overdue']);
+    ['1 leave request is waiting', '2 swap requests are waiting', '1 draft is not published', 'Inpatient is not fully covered in Week 4', 'The weekly backup is overdue']);
 });
 
 // Optional "1/4": every fourth test, so four processes together run them all exactly once.

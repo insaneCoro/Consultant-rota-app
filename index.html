@@ -21,9 +21,9 @@
   </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
-  <link rel="manifest" href="manifest.webmanifest?v=3.15.3">
-  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.3">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.3">
+  <link rel="manifest" href="manifest.webmanifest?v=3.15.4">
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=3.15.4">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.15.4">
   <style>
     :root{--week-bg:#fff;--week-head:#e9eef6;--dot-ring:rgba(15,23,42,.25);
       --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
@@ -319,7 +319,7 @@
 <body>
   <header>
     <div class="headerRow">
-      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.3" width="62" height="70" alt="">
+      <img class="brandLogo" src="icons/header-logo-small.png?v=3.15.4" width="62" height="70" alt="">
       <div class="headerText">
         <h1>Consultant Rota System</h1>
         <p id="versionLine"></p>
@@ -370,6 +370,8 @@ let editorTeamId = '';
 function safeSessionGet(key){ try { return window.sessionStorage ? (sessionStorage.getItem(key) || '') : ''; } catch(e){ return ''; } }
 function safeSessionSet(key,value){ try { if(window.sessionStorage) sessionStorage.setItem(key,value); } catch(e){} }
 function safeSessionRemove(key){ try { if(window.sessionStorage) sessionStorage.removeItem(key); } catch(e){} }
+// The version of this page, from the ?v= on its own files.
+function siteVersion_(){ const l=document.querySelector('link[rel="manifest"]'); return ((l&&l.getAttribute('href')||'').match(/v=([\d.]+)/)||[])[1]||''; }
 function safeLocalGet(key){ try { return window.localStorage ? (localStorage.getItem(key) || '') : ''; } catch(e){ return ''; } }
 function safeLocalSet(key,value){ try { if(window.localStorage) localStorage.setItem(key,value); } catch(e){} }
 function safeLocalRemove(key){ try { if(window.localStorage) localStorage.removeItem(key); } catch(e){} }
@@ -429,7 +431,7 @@ window.addEventListener('offline',updateConnectionBadge);
 window.addEventListener('error',e=>{ if(e && e.message) console.error('Page error:',e.message); });
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=3.15.3',{updateViaCache:'none'}).then(reg=>{
+    navigator.serviceWorker.register('sw.js?v=3.15.4',{updateViaCache:'none'}).then(reg=>{
       reg.update().catch(()=>{});
     }).catch(err=>console.warn('App update service unavailable:',err));
   });
@@ -821,8 +823,8 @@ try{ history.replaceState({screen:'["rota",""]'},''); }catch(e){}
 function updateVersionLine(){
   const latest=state.latestVersion;
   const updated=latest && latest.CreatedAt ? ` · Updated ${latest.CreatedAt}` : '';
-  const backendVersion=state.app && state.app.version ? ` · Backend ${state.app.version}` : '';
-  qs('#versionLine').textContent = (latest ? `${latest.PeriodName || 'Active rota'} · Amendment ${latest.AmendmentNo}${updated}` : 'No official rota generated yet') + backendVersion;
+  const siteVersion=siteVersion_() ? ` · Version ${siteVersion_()}` : '';
+  qs('#versionLine').textContent = (latest ? `${latest.PeriodName || 'Active rota'} · Amendment ${latest.AmendmentNo}${updated}` : 'No official rota generated yet') + siteVersion;
   updateConnectionBadge();
 }
 function markRotaStale(){ state.editorSubTeamApiVersion=0; safeLocalRemove(STARTUP_CACHE_KEY); startupCacheUsed=false; state.latestRota = state.latestVersion ? { meta: state.latestVersion, weeks: [], notLoaded: true, viewMode:'empty' } : { meta: null, weeks: [], viewMode:'empty' }; state.editorWeekList = null; state.editorWeek = null; state.latestExport = null; editorWeekNo=''; editorTeamId=''; }
@@ -2259,6 +2261,6 @@ async function changeAdminPin(){
 
 load();
 </script>
-<script src="features.js?v=3.15.3" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
+<script src="features.js?v=3.15.4" onerror="toast('Part of the app did not load. Check the connection and reload.')"></script>
 </body>
 </html>

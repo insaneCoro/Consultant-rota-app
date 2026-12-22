@@ -21,6 +21,7 @@ The scheduling engine is not changed.
 ## Final polish
 - First load is about 2 MB lighter (small header logo); offline and weak-signal opening work reliably.
 - The first screen opens with "This week": who is on inpatient, and the chosen consultant's duty.
+- Dark mode: follows the phone setting; the moon button in the header changes it on that device.
 - Shared week text says when an inpatient post is uncovered, and includes Reserve.
 - A failed screen offers "Try again" instead of loading forever.
 - Form fields have names for screen readers; dialogs work with the keyboard; pop-ups no longer cover the menu.

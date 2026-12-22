@@ -10,6 +10,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#01163a">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // Before first paint, so the page never flashes the wrong colours. Follows the device until the user chooses.
+    (function(){ var media=window.matchMedia?matchMedia('(prefers-color-scheme: dark)'):null;
+      window.applyTheme_=function(){ var saved=''; try{ saved=localStorage.getItem('rotaTheme')||''; }catch(e){}
+        document.documentElement.setAttribute('data-theme',saved||(media&&media.matches?'dark':'light')); };
+      window.toggleTheme=function(){ var next=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+        try{ localStorage.setItem('rotaTheme',next); }catch(e){} document.documentElement.setAttribute('data-theme',next); };
+      applyTheme_(); if(media&&media.addEventListener) media.addEventListener('change',applyTheme_); })();
+  </script>
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
   <link rel="manifest" href="manifest.webmanifest?v=3.13.0">
@@ -17,9 +26,9 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.13.0">
   <style>
     :root{
-      --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#64748b; --line:#e3e7ee;
+      --bg:#f3f5f9; --bg-alt:#eef1f6; --card:#ffffff; --ink:#101828; --muted:#526073; --line:#e3e7ee;
       --brand:#001B3D; --brand-2:#1c2a45; --forest:#1f4d3a; --forest-2:#163b2c; --gold:#c28e2c; --gold-soft:#f3e3bd;
-      --ok:#0f7a4d; --ok-bg:#e3f6ec; --warn:#b6790a; --warn-bg:#fdf1dc; --bad:#b3261e; --bad-bg:#fbe9e7; --blue:#2457a6; --blue-bg:#e7eefc;
+      --ok:#0f7a4d; --ok-bg:#e3f6ec; --warn:#946208; --warn-bg:#fdf1dc; --bad:#b3261e; --bad-bg:#fbe9e7; --blue:#2457a6; --blue-bg:#e7eefc;
       --radius-lg:20px; --radius-md:14px; --radius-sm:10px;
       --shadow-card:0 1px 2px rgba(16,24,40,.05), 0 10px 24px -14px rgba(16,24,40,.18);
       --shadow-pop:0 16px 40px -10px rgba(16,24,40,.35);
@@ -209,7 +218,8 @@
     .syncDot{width:7px;height:7px;border-radius:50%;background:var(--gold);animation:syncPulse 1s ease-in-out infinite alternate}
     @keyframes syncPulse{to{opacity:.25}}
 
-  .toast{z-index:75}
+  .toast{z-index:65}
+    .modalCard:focus{outline:none}
     @media(min-width:900px){.toast{bottom:12px}}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
     .todayTeam{padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.5}
@@ -236,6 +246,30 @@
     .myList{margin-top:10px;max-height:320px;overflow:auto}
     .myRow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
     .shareText{width:100%;box-sizing:border-box;font-family:inherit;font-size:13px}
+  /* Dark mode: colours only. Buttons keep their own colours; text and surfaces change. */
+    html[data-theme="dark"]{color-scheme:dark;--bg:#0b1220;--bg-alt:#111a2b;--card:#141e30;--ink:#e6ebf4;--muted:#a0aec2;--line:#2a374d;--brand:#2b4f86;--brand-2:#7fa3da;--gold-soft:#3d3420;
+      --ok-bg:#123527;--warn-bg:#3a2c10;--bad-bg:#421a18;--blue-bg:#1a2c4c;--shadow-card:0 1px 2px rgba(0,0,0,.4);--shadow-pop:0 16px 40px -10px rgba(0,0,0,.7)}
+    html[data-theme="dark"] nav,html[data-theme="dark"] .modalCard,html[data-theme="dark"] .loadingBox,html[data-theme="dark"] .errorBox,html[data-theme="dark"] .adminPanel summary,html[data-theme="dark"] .adminTable tr,html[data-theme="dark"] .compactTable th:first-child,html[data-theme="dark"] .compactTable td:first-child{background:var(--card)}
+    html[data-theme="dark"] nav button{color:#a0aec2}
+    html[data-theme="dark"] nav button.active{color:#f0cf86}
+    html[data-theme="dark"] h1,html[data-theme="dark"] h2,html[data-theme="dark"] h3,html[data-theme="dark"] h4,html[data-theme="dark"] label,html[data-theme="dark"] summary,html[data-theme="dark"] .loadingBox b{color:var(--ink)}
+    html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#0f1828;border-color:#3a4a65}
+    html[data-theme="dark"] input::placeholder,html[data-theme="dark"] textarea::placeholder{color:#8393aa}
+    html[data-theme="dark"] .btn.secondary{background:#1b2840;color:var(--ink);border-color:#3a4a65}
+    html[data-theme="dark"] .btn.secondary:hover{background:#243453}
+    html[data-theme="dark"] th,html[data-theme="dark"] .teamblock,html[data-theme="dark"] .previewBox,html[data-theme="dark"] .manual-week,html[data-theme="dark"] .viewNotice{background:#19243a;color:var(--ink);border-color:var(--line)}
+    html[data-theme="dark"] th{color:#b8c4d6}
+    html[data-theme="dark"] .roleTile{background:var(--tileBg,#19243a)}
+    html[data-theme="dark"] .pill{background:#26334a;color:#d5deeb}
+    html[data-theme="dark"] .pill.ok,html[data-theme="dark"] .mapCell.green{background:var(--ok-bg);color:#8fe0b8}
+    html[data-theme="dark"] .pill.warn,html[data-theme="dark"] .mapCell.amber{background:var(--warn-bg);color:#f4cd83}
+    html[data-theme="dark"] .pill.bad,html[data-theme="dark"] .mapCell.red{background:var(--bad-bg);color:#ffb4ad}
+    html[data-theme="dark"] .pill.blue{background:var(--blue-bg);color:#adc8f7}
+    html[data-theme="dark"] .mapCell.critical{background:#a3241c;color:#fff}
+    html[data-theme="dark"] .mapCell.pending{border-color:#a0aec2}
+    html[data-theme="dark"] .dangerText{color:#ffb4ad}
+    html[data-theme="dark"] .skeletonLine{background:linear-gradient(90deg,#1b2840 25%,#26334a 50%,#1b2840 75%);background-size:200% 100%}
+    .headerRow .themeBtn{margin-left:auto}.headerRow .themeBtn+.headerRefreshBtn{margin-left:0}
   </style>
 </head>
 <body>
@@ -247,6 +281,9 @@
         <p id="versionLine"></p>
         <div class="headerMeta"><span id="connectionBadge" class="metaBadge">Online</span></div>
       </div>
+      <button class="headerRefreshBtn themeBtn" onclick="toggleTheme()" title="Light or dark mode" aria-label="Switch light or dark mode">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+      </button>
       <button class="headerRefreshBtn" onclick="hardReloadApp()" title="Reload app" aria-label="Reload app">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
       </button>

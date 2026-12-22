@@ -83,7 +83,7 @@ function plan_(rota, today) {
       if (!p.id) return; // someone from outside, typed by hand
       const person = people[p.id] = people[p.id] || { name: p.name, weeks: {} };
       if (week < from) return;
-      const label = place === 'Team' ? 'Inpatient' : place, title = place === 'Leave' ? 'Leave' : label + (t.teamName && t.teamName !== label ? ' – ' + t.teamName : '');
+      const title = place === 'Team' ? 'Inpatient' : place;
       const now = person.weeks[week] ? person.weeks[week].split(' + ') : [];
       if (now.indexOf(title) < 0) person.weeks[week] = now.concat(title).join(' + ');
     })));

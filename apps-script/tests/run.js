@@ -1079,7 +1079,7 @@ const smallRota = (weeks, start) => ({ meta: { StartDate: start || '2027-01-03' 
 test('Calendar: leave approved later replaces only the weeks that moved', () => {
   const w = calendarWorld(smallRota([['AB', 'C'], ['BC', 'A'], ['AC', 'B'], ['AB', 'C']]), '2027-01-12');
   assert.strictEqual(w.run().finished, true);
-  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD – Med', '2027-01-17 Inpatient – Med', '2027-01-24 Inpatient – Med'], 'the finished week is not added');
+  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD', '2027-01-17 Inpatient', '2027-01-24 Inpatient'], 'the finished week is not added');
   assert.strictEqual(Object.values(w.cals).length, 3);
   Object.values(w.cals).forEach(c => assert.deepStrictEqual(plain(c.acl), [{ role: 'reader', scope: { type: 'default' } }]));
   const e = Object.values(Object.values(w.cals)[0].events)[0];
@@ -1087,15 +1087,15 @@ test('Calendar: leave approved later replaces only the weeks that moved', () => 
   assert.strictEqual(w.run().unchanged, true); assert.deepStrictEqual(w.writes, []);
   w.rota = smallRota([['AB', 'C'], ['BC', 'A'], ['BC', '', 'A'], ['AB', 'C']]);
   w.run();
-  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD – Med', '2027-01-17 Leave', '2027-01-24 Inpatient – Med']);
-  assert.deepStrictEqual(w.show('B')[1], '2027-01-17 Inpatient – Med');
+  assert.deepStrictEqual(w.show('A'), ['2027-01-10 OPD', '2027-01-17 Leave', '2027-01-24 Inpatient']);
+  assert.deepStrictEqual(w.show('B')[1], '2027-01-17 Inpatient');
   assert.strictEqual(w.writes.length, 2, 'A and B only: ' + w.writes);
 });
 
 test('Calendar: finished weeks stay, a new rota does not remove the end of the old one', () => {
   const w = calendarWorld(smallRota([['AB', 'C'], ['BC', 'A'], ['AC', 'B']]), '2027-01-04'); w.run();
   w.now = Date.parse('2027-01-19T09:00:00+03:00'); w.rota = smallRota([['A', 'B', 'C'], ['B', 'C', 'A']], '2027-01-24'); w.run();
-  assert.deepStrictEqual(w.show('A'), ['2027-01-03 Inpatient – Med', '2027-01-10 OPD – Med', '2027-01-17 Inpatient – Med', '2027-01-24 Inpatient – Med', '2027-01-31 Leave']);
+  assert.deepStrictEqual(w.show('A'), ['2027-01-03 Inpatient', '2027-01-10 OPD', '2027-01-17 Inpatient', '2027-01-24 Inpatient', '2027-01-31 Leave']);
   w.rota = smallRota([['B', 'C']], '2027-01-24'); w.run();
   assert.strictEqual(w.show('A').length, 3, 'someone who left loses only the coming weeks');
 });

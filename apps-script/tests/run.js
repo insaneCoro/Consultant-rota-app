@@ -1054,6 +1054,11 @@ test('Screens: the to-do list says when someone who left still has duties, unles
   assert.ok(!plain(f.todoItems_(info, [{ Status: 'Draft' }], [], meta, '2027-01-12', left)).some(x => /left/.test(x.text)));
 });
 
+test('Website: search engines are asked not to list it', () => {
+  const page = fs.readFileSync(require('path').join(__dirname, '..', '..', 'index.html'), 'utf8');
+  assert.match(page.slice(0, page.indexOf('</head>')), /<meta name="robots" content="noindex, nofollow">/);
+});
+
 test('Screens: a new rota shows its dates and any gap or overlap with the current one', () => {
   const f = featureFns(), j = (start, weeks, end) => plain(f.rotaJoin_(start, weeks, end));
   assert.deepStrictEqual(j('2027-07-04', 52, '2027-07-03'), { text: '4 Jul 2027 – 1 Jul 2028. It starts right after the current rota.', ok: true });
